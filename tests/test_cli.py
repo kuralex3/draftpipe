@@ -22,7 +22,7 @@ def test_unfinished_commands_fail_loudly(conf, args, capsys):
 
 
 def test_status_shows_saved_result(conf, tmp_path, capsys):
-    fsio.write_json(tmp_path / "data" / "k9WO7zO9aPY" / "state.json", {
+    fsio.write_json(tmp_path, tmp_path / "data" / "k9WO7zO9aPY" / "state.json", {
         "schema_version": 1, "video_id": "k9WO7zO9aPY",
         "stages": {"meta": {"status": "failed", "exit_code": 3, "reason": "нет сети"}}})
     assert main(["--config", conf, "status"]) == 0

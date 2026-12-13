@@ -151,7 +151,7 @@ def _hash_outputs(ctx, stage) -> dict:
 def _save(ctx, state, name, **fields) -> None:
     fields["at"] = datetime.now().astimezone().isoformat(timespec="seconds")
     state["stages"][name] = fields
-    fsio.write_json(ctx.dir / "state.json", state)
+    fsio.write_json(ctx.cfg.root, ctx.dir / "state.json", state)
 
 
 def _failed(ctx, stage, code, reason) -> Result:
