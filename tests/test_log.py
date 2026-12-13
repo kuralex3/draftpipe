@@ -6,7 +6,7 @@ from draftpipe.log import RunLog
 def test_jsonl_and_video_log(tmp_path):
     log = RunLog(tmp_path)
     log.event("stage_ok", video_id="k9WO7zO9aPY", stage="clean", seconds=1.5)
-    rows = [json.loads(x) for f in (tmp_path / "logs").glob("run-*.jsonl")
+    rows = [json.loads(x) for f in (tmp_path / "data" / "logs").glob("run-*.jsonl")
             for x in f.read_text(encoding="utf-8").splitlines()]
     assert rows[0]["event"] == "stage_ok" and rows[0]["seconds"] == 1.5
     assert "clean" in (tmp_path / "data" / "k9WO7zO9aPY" / "run.log").read_text(encoding="utf-8")

@@ -1,4 +1,7 @@
-"""Атомарная запись: временный файл рядом, затем переименование."""
+"""Единственное место, где программа пишет на диск: только в data/ и outbox/.
+
+Запись атомарная: временный файл рядом, затем переименование.
+"""
 import hashlib
 import json
 import os
@@ -6,9 +9,22 @@ import tempfile
 import time
 from pathlib import Path
 
+from .errors import INTERNAL, PipelineError
 
-def write_bytes(path, data: bytes) -> None:
-    path = Path(path)
+WRITABLE = ("data", "outbox")
+
+
+def _allowed(root, path) -> Path:
+    # resolve() раскрывает "..", ссылки и junction, поэтому сравнивается настоящий путь.
+    root, target = Path(root).resolve(), Path(path).resolve()
+    if not any(root / name in target.parents for name in WRITABLE):
+        raise PipelineError(INTERNAL, f"запись запрещена: {target}; "
+                                      f"можно только в {' и '.join(n + '/' for n in WRITABLE)}")
+    return target
+
+
+def write_bytes(root, path, data: bytes) -> None:
+    path = _allowed(root, path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
@@ -34,12 +50,19 @@ def _replace(tmp, path, attempts=5) -> None:
             time.sleep(0.1 * n)
 
 
-def write_text(path, text: str) -> None:
-    write_bytes(path, text.encode("utf-8"))
+def write_text(root, path, text: str) -> None:
+    write_bytes(root, path, text.encode("utf-8"))
 
 
-def write_json(path, obj) -> None:
-    write_text(path, json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+def write_json(root, path, obj) -> None:
+    write_text(root, path, json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+
+
+def append_line(root, path, line: str) -> None:
+    path = _allowed(root, path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        f.write(line + "\n")
 
 
 def read_json(path):

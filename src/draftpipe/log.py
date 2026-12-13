@@ -1,8 +1,10 @@
-"""Журналы: logs/run-<дата>.jsonl и data/<id>/run.log. Похожее на секрет вырезается."""
+"""Журналы: data/logs/run-<дата>.jsonl и data/<id>/run.log. Похожее на секрет вырезается."""
 import json
 import re
 from datetime import datetime
 from pathlib import Path
+
+from . import fsio
 
 _SECRET_KEY = re.compile(r"cookie|token|secret|passw|api_?key|authorization|credential", re.I)
 _SECRET_TEXT = [
@@ -36,16 +38,10 @@ class RunLog:
         if video_id:
             row["video_id"] = video_id
         row.update(scrub(fields))
-        self._append(self.root / "logs" / f"run-{now:%Y-%m-%d}.jsonl",
-                     json.dumps(row, ensure_ascii=False, default=str))
+        fsio.append_line(self.root, self.root / "data" / "logs" / f"run-{now:%Y-%m-%d}.jsonl",
+                         json.dumps(row, ensure_ascii=False, default=str))
         if video_id:
             rest = " ".join(f"{k}={v}" for k, v in row.items()
                             if k not in ("at", "event", "video_id"))
-            self._append(self.root / "data" / video_id / "run.log",
-                         f"{row['at']} {event} {rest}".replace("\n", " "))
-
-    @staticmethod
-    def _append(path, line) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a", encoding="utf-8", newline="\n") as f:
-            f.write(line + "\n")
+            fsio.append_line(self.root, self.root / "data" / video_id / "run.log",
+                             f"{row['at']} {event} {rest}".replace("\n", " "))

@@ -35,7 +35,7 @@ class Stubs:
             self.calls.append(name)
             if name in self.fail:
                 raise self.fail[name]
-            fsio.write_text(ctx.dir / out, name)
+            fsio.write_text(ctx.cfg.root, ctx.dir / out, name)
         return run
 
     def again(self):
@@ -86,7 +86,7 @@ def test_changed_input_recomputes(cfg):
     s = Stubs()
     run_video(cfg, VID, s.stages)
     s.again()
-    s.stages[0].run = lambda ctx: fsio.write_text(ctx.dir / "a.txt", "другое")
+    s.stages[0].run = lambda ctx: fsio.write_text(ctx.cfg.root, ctx.dir / "a.txt", "другое")
     run_video(cfg, VID, s.stages, force="a")
     assert "b" in s.calls
 
@@ -162,7 +162,7 @@ def test_batch_continues_after_failure(cfg, capsys):
         ran.append(ctx.video_id)
         if ctx.video_id == VID:
             raise PipelineError(3, "нет субтитров")
-        fsio.write_text(ctx.dir / "a.txt", "ok")
+        fsio.write_text(ctx.cfg.root, ctx.dir / "a.txt", "ok")
 
     code = run_batch(cfg, [VID, VID2], [Stage("a", run, outputs=("a.txt",))])
     assert ran == [VID, VID2]
