@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+config.yaml
+# материалы роликов и личные файлы сюда не кладём
+*.vtt
+*.srt
+*.opus
+*.wav
+*.mp3
+kit/
+data/
+outbox/
+acceptance/
