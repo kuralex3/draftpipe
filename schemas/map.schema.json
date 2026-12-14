@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Заметки модели по одному куску",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "sections", "claims", "numbers", "suspect_terms"],
+  "properties": {
+    "summary": {"type": "string", "minLength": 1},
+    "sections": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["seg_from", "seg_to", "title", "summary", "topics"],
+        "properties": {
+          "seg_from": {"type": "integer", "minimum": 0},
+          "seg_to": {"type": "integer", "minimum": 0},
+          "title": {"type": "string", "minLength": 1},
+          "summary": {"type": "string", "minLength": 1},
+          "topics": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["quote", "tech", "kind", "task", "text", "avoid", "why", "when", "when_not"],
+        "properties": {
+          "quote": {"type": "string", "minLength": 1},
+          "tech": {"type": "string", "minLength": 1},
+          "kind": {
+            "enum": ["что это", "как работает", "пример", "приём", "ошибка", "сравнение", "мнение"]
+          },
+          "task": {"type": "string"},
+          "text": {"type": "string", "minLength": 1},
+          "avoid": {"type": "string"},
+          "why": {"type": "string"},
+          "when": {"type": "string"},
+          "when_not": {"type": "string"}
+        }
+      }
+    },
+    "numbers": {
+      "type": "array",
+      "maxItems": 15,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value", "context_quote"],
+        "properties": {
+          "value": {"type": "string", "minLength": 1},
+          "context_quote": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "suspect_terms": {
+      "type": "array",
+      "maxItems": 15,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["as_heard", "guess"],
+        "properties": {
+          "as_heard": {"type": "string", "minLength": 1},
+          "guess": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}

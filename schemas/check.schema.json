@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["items"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["n", "verdict", "why"],
+        "properties": {
+          "n": {"type": "integer", "minimum": 1},
+          "verdict": {"enum": ["верно", "наоборот", "перепутано", "нет в лекции"]},
+          "why": {"type": "string"}
+        }
+      }
+    }
+  }
+}

@@ -23,6 +23,12 @@ def _allowed(root, path) -> Path:
     return target
 
 
+def make_dir(root, path) -> Path:
+    path = _allowed(root, path)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def write_bytes(root, path, data: bytes) -> None:
     path = _allowed(root, path)
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -21,7 +21,7 @@ def test_empty_config_gives_defaults_and_root_from_location(tmp_path):
     assert cfg.root == tmp_path.resolve()
     assert cfg["fetch"]["audio_download"] is False
     assert cfg["fetch"]["cookies_from_browser"] is None
-    assert cfg["llm"]["num_ctx"] == 8192
+    assert cfg["llm"]["num_ctx"] == 10240
 
 
 def test_override_keeps_other_defaults(tmp_path):

@@ -24,8 +24,9 @@ class Context:
 class Stage:
     name: str
     run: Callable[[Context], None]
-    inputs: tuple = ()        # файлы в data/<id>/
-    outputs: tuple = ()       # файлы в data/<id>/
+    # файлы в data/<id>/; функция от Context, если имя зависит от ролика
+    inputs: tuple | Callable[[Context], tuple] = ()
+    outputs: tuple | Callable[[Context], tuple] = ()
     config_keys: tuple = ()   # "раздел.ключ", от которых зависит результат
     extra: Callable[[Context], dict] | None = None  # sha промптов, digest модели
     always: bool = False      # никогда не пропускать (check)
@@ -117,9 +118,13 @@ def print_table(head, rows) -> None:
         print("  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip())
 
 
+def _names(ctx, spec) -> tuple:
+    return spec(ctx) if callable(spec) else spec
+
+
 def _inputs_hash(ctx, stage) -> str:
     files = {}
-    for name in stage.inputs:
+    for name in _names(ctx, stage.inputs):
         path = ctx.dir / name
         if not path.is_file():
             raise PipelineError(INTEGRITY, f"нет входного файла {name}")
@@ -136,16 +141,17 @@ def _is_done(ctx, stage, state, digest) -> bool:
     if saved.get("status") != "ok" or saved.get("inputs_hash") != digest:
         return False
     outputs = saved.get("outputs", {})
-    return set(outputs) == set(stage.outputs) and all(
+    return set(outputs) == set(_names(ctx, stage.outputs)) and all(
         (ctx.dir / n).is_file() and fsio.sha256_file(ctx.dir / n) == sha
         for n, sha in outputs.items())
 
 
 def _hash_outputs(ctx, stage) -> dict:
-    missing = [n for n in stage.outputs if not (ctx.dir / n).is_file()]
+    names = _names(ctx, stage.outputs)
+    missing = [n for n in names if not (ctx.dir / n).is_file()]
     if missing:
         raise PipelineError(INTERNAL, f"стадия не создала файлы: {', '.join(missing)}")
-    return {n: fsio.sha256_file(ctx.dir / n) for n in stage.outputs}
+    return {n: fsio.sha256_file(ctx.dir / n) for n in names}
 
 
 def _save(ctx, state, name, **fields) -> None:

@@ -13,8 +13,8 @@ def conf(tmp_path):
 
 
 @pytest.mark.parametrize("args", [
-    ["select"], ["run", "--ids", "k9WO7zO9aPY"], ["verify"],
-    ["pack", "--ids", "k9WO7zO9aPY"], ["transfer"], ["compare", "--ids", "k9WO7zO9aPY"],
+    ["verify"],
+    ["pack", "--ids", "video000001"], ["transfer"], ["compare", "--ids", "video000001"],
 ])
 def test_unfinished_commands_fail_loudly(conf, args, capsys):
     assert main(["--config", conf, *args]) == 2
@@ -22,12 +22,12 @@ def test_unfinished_commands_fail_loudly(conf, args, capsys):
 
 
 def test_status_shows_saved_result(conf, tmp_path, capsys):
-    fsio.write_json(tmp_path, tmp_path / "data" / "k9WO7zO9aPY" / "state.json", {
-        "schema_version": 1, "video_id": "k9WO7zO9aPY",
+    fsio.write_json(tmp_path, tmp_path / "data" / "video000001" / "state.json", {
+        "schema_version": 1, "video_id": "video000001",
         "stages": {"meta": {"status": "failed", "exit_code": 3, "reason": "нет сети"}}})
     assert main(["--config", conf, "status"]) == 0
     out = capsys.readouterr().out
-    assert "k9WO7zO9aPY" in out and "meta" in out and "нет сети" in out
+    assert "video000001" in out and "meta" in out and "нет сети" in out
 
 
 def test_status_empty(conf, capsys):

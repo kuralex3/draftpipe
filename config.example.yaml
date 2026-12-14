@@ -11,6 +11,24 @@ paths:                       # относительные пути считаю�
 run:
   batch_order: by_stage      # by_stage | by_video
   min_free_disk_gb: 20
+  max_batch_videos: 20       # больше за один запуск run не возьмёт
+  max_batch_hours: null      # null: без ограничения
+
+download:                    # длинная загрузка, команда download
+  rest_every: 20             # после стольких роликов отдых
+  rest_minutes: 10
+  stop_after_refusals: 3     # YouTube отказал столько раз подряд: остановиться
+
+work:                        # как делить компьютер с человеком
+  quiet_when_present: true   # false: полная сила, даже когда вы за компьютером
+  idle_minutes: 10           # столько не трогали мышь и клавиатуру: полная сила
+  busy_gpu_pct: 60           # видеокарта занята другими программами сильнее: пауза
+  game_gpu_pct: 40           # одна программа рисует сильнее: это игра, модель сразу уступает
+  game_vram_mb: 1000         # или держит столько видеопамяти, даже свёрнутая
+  pause_temp_c: 80           # видеокарта горячее: пауза
+  resume_temp_c: 70          # после перегрева ждать, пока не остынет
+  quiet_pause_s: 20          # отдых между кусками, пока вы за компьютером
+  keep_awake: false          # true: не давать Windows уснуть, пока идёт работа
 
 select:
   tiers: [A]
@@ -27,8 +45,8 @@ fetch:
   subtitle_langs: [ru-orig, ru, uk-orig, uk]
   sleep_requests_s: 5
   sleep_subtitles_s: 10
-  cookies_from_browser: null # включает только владелец
-  audio_download: false      # включает только владелец
+  cookies_from_browser: null # вход в аккаунт пока не поддерживается
+  audio_download: false      # скачивание звука выключено, включать только осознанно
   audio_ids: []
   delete_audio_after_asr: true
   ffmpeg_path: null
@@ -48,8 +66,8 @@ llm:
   runtime: ollama
   base_url: http://127.0.0.1:11434
   model: qwen3.5:9b-q4_K_M
-  num_ctx: 8192              # меньше 8192 нельзя (K7)
-  num_predict: 2048
+  num_ctx: 10240             # меньше 8192 нельзя (K7)
+  num_predict: 4096
   temperature: 0
   seed: 42
   think: false
@@ -59,9 +77,9 @@ llm:
   max_cpu_offload_pct: 0
 
 chunk:
-  minutes: 12
+  minutes: 6
   overlap_s: 30
-  max_claims_per_chunk: 8
+  max_claims_per_chunk: 12
   map_retries: 1
 
 checks:

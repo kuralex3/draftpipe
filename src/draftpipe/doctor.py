@@ -41,27 +41,33 @@ def run_doctor(cfg, probe=None) -> int:
     probe = probe or Probe()
     failed = []
 
-    def report(ok, text):
+    def report(ok, text, fix):
         print(("OK   " if ok else "НЕТ  ") + text)
         if not ok:
+            print(f"     что делать: {fix}")
             failed.append(text)
 
-    report(sys.version_info >= (3, 11), f"Python {platform.python_version()} (нужен 3.11+)")
+    report(sys.version_info >= (3, 11), f"Python {platform.python_version()} (нужен 3.11+)",
+           "установите Python 3.11 или новее: https://www.python.org/downloads/")
     for name in ("PyYAML", "jsonschema", "yt-dlp"):
         version = probe.package(name)
-        report(bool(version), f"{name} {version or 'не установлен'}")
+        report(bool(version), f"{name} {version or 'не установлен'}",
+               "python -m pip install -r requirements.lock")
 
     _gpu(probe, report)
     need = cfg["run"]["min_free_disk_gb"]
     free = probe.free_gb(cfg.root)
-    report(free >= need, f"диск: свободно {free:.0f} ГБ (нужно {need})")
+    report(free >= need, f"диск: свободно {free:.0f} ГБ (нужно {need})",
+           "освободите место или уменьшите run.min_free_disk_gb")
     _ollama(cfg, probe, report)
 
     if cfg["fetch"]["audio_download"]:
         ffmpeg = probe.command([cfg["fetch"]["ffmpeg_path"] or "ffmpeg", "-version"])
-        report(bool(ffmpeg), "ffmpeg " + (ffmpeg.splitlines()[0] if ffmpeg else "не найден"))
+        report(bool(ffmpeg), "ffmpeg " + (ffmpeg.splitlines()[0] if ffmpeg else "не найден"),
+               "установите ffmpeg (https://ffmpeg.org/download.html) или укажите fetch.ffmpeg_path")
         version = probe.package("faster-whisper")
-        report(bool(version), f"faster-whisper {version or 'не установлен'}")
+        report(bool(version), f"faster-whisper {version or 'не установлен'}",
+               "python -m pip install faster-whisper")
         print("--   расшифровка на GPU не проверена: появится на этапе 6")
     else:
         print("--   ffmpeg и Whisper не проверялись: скачивание звука выключено")
@@ -76,9 +82,10 @@ def _gpu(probe, report) -> None:
                          "--format=csv,noheader,nounits"])
     try:
         name, driver, total, free = (x.strip() for x in raw.splitlines()[0].split(","))
-        report(True, f"GPU {name}, драйвер {driver}, видеопамять {int(free)} из {int(total)} МБ свободно")
+        report(True, f"GPU {name}, драйвер {driver}, видеопамять {int(free)} из {int(total)} МБ свободно", "")
     except (AttributeError, IndexError, ValueError):
-        report(False, "GPU: nvidia-smi не ответил или ответил непонятно")
+        report(False, "GPU: nvidia-smi не ответил или ответил непонятно",
+               "нужна видеокарта NVIDIA с драйвером; режим без видеокарты ещё не готов")
 
 
 def _ollama(cfg, probe, report) -> None:
@@ -89,12 +96,15 @@ def _ollama(cfg, probe, report) -> None:
         models = [m["name"] for m in probe.get_json(base + "/api/tags")["models"]]
         loaded = probe.get_json(base + "/api/ps")["models"]
     except (OSError, ValueError, KeyError, TypeError) as e:
-        report(False, f"Ollama не отвечает на {base} ({type(e).__name__})")
+        report(False, f"Ollama не отвечает на {base} ({type(e).__name__})",
+               "установите и запустите Ollama: https://ollama.com/download")
         return
-    report(True, f"Ollama {version}")
-    report(wanted in models, f"модель {wanted}" + ("" if wanted in models else " не скачана"))
+    report(True, f"Ollama {version}", "")
+    report(wanted in models, f"модель {wanted}" + ("" if wanted in models else " не скачана"),
+           f"ollama pull {wanted}")
     for m in loaded:
         if m.get("name") == wanted:
             ctx, need = m.get("context_length"), cfg["llm"]["num_ctx"]
             report(isinstance(ctx, int) and ctx >= need,
-                   f"контекст загруженной модели {ctx} (нужно {need})")
+                   f"контекст загруженной модели {ctx} (нужно {need})",
+                   "выгрузите модель: ollama stop, программа загрузит её с нужным контекстом")

@@ -9,7 +9,7 @@ description = "Локальный конвейер черновых конспе
 requires-python = ">=3.11"
 readme = "README.md"
 license = { file = "LICENSE" }
-dependencies = ["PyYAML>=6", "jsonschema>=4"]
+dependencies = ["PyYAML>=6", "jsonschema>=4", "yt-dlp>=2026.12.12"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

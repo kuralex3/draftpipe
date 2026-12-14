@@ -5,8 +5,8 @@ from draftpipe.config import load_config
 from draftpipe.errors import PipelineError
 from draftpipe.runner import Stage, run_batch, run_video
 
-VID = "k9WO7zO9aPY"
-VID2 = "U5dWyukDMH4"
+VID = "video000001"
+VID2 = "video000002"
 
 
 @pytest.fixture
@@ -148,7 +148,7 @@ def test_corrupt_state_is_reported_not_ignored(cfg):
     assert r.code == 7 and "state.json" in r.reason
 
 
-@pytest.mark.parametrize("bad", ["../x", "short", "k9WO7zO9aP/", "k9WO7zO9aPY1"])
+@pytest.mark.parametrize("bad", ["../x", "short", "video00000/", "video0000011"])
 def test_bad_video_id_is_rejected(cfg, bad):
     with pytest.raises(PipelineError) as e:
         run_video(cfg, bad, Stubs().stages)

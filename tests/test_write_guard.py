@@ -13,7 +13,7 @@ from draftpipe.errors import PipelineError
 from draftpipe.log import RunLog
 from draftpipe.runner import Stage, run_video
 
-VID = "k9WO7zO9aPY"
+VID = "video000001"
 WRITERS = [
     lambda root, p: fsio.write_bytes(root, p, b"x"),
     lambda root, p: fsio.write_text(root, p, "x"),

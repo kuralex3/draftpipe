@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["items"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["n", "says"],
+        "properties": {
+          "n": {"type": "integer", "minimum": 1},
+          "says": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}

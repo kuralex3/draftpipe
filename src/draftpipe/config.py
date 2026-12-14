@@ -82,6 +82,24 @@ SPEC = {
     "run": {
         "batch_order": _choice("by_stage", "by_stage", "by_video"),
         "min_free_disk_gb": _num(20, 0),
+        "max_batch_videos": _int(20, 1),
+        "max_batch_hours": _num(None, 0, null=True),
+    },
+    "download": {
+        "rest_every": _int(20, 1),
+        "rest_minutes": _num(10, 0),
+        "stop_after_refusals": _int(3, 1),
+    },
+    "work": {
+        "quiet_when_present": _flag(True),
+        "idle_minutes": _num(10, 1),
+        "busy_gpu_pct": _num(60, 1, 100),
+        "game_gpu_pct": _num(40, 5, 100),
+        "game_vram_mb": _int(1000, 200),
+        "pause_temp_c": _num(80, 50, 85),
+        "resume_temp_c": _num(70, 40, 80),
+        "quiet_pause_s": _num(20, 0),
+        "keep_awake": _flag(False),
     },
     "select": {
         "tiers": _list(["A"], re.compile("[ABC]"), "уровней A, B, C"),
@@ -119,8 +137,8 @@ SPEC = {
         "runtime": _choice("ollama", "ollama"),
         "base_url": _local_url("http://127.0.0.1:11434"),
         "model": _text("qwen3.5:9b-q4_K_M"),
-        "num_ctx": _int(8192, 8192),
-        "num_predict": _int(2048, 256),
+        "num_ctx": _int(10240, 8192),
+        "num_predict": _int(4096, 256),
         "temperature": _num(0, 0, 2),
         "seed": _int(42, 0),
         "think": _flag(False),
@@ -130,9 +148,9 @@ SPEC = {
         "max_cpu_offload_pct": _num(0, 0, 100),
     },
     "chunk": {
-        "minutes": _num(12, 10, 15),
+        "minutes": _num(6, 3, 15),
         "overlap_s": _num(30, 0, 120),
-        "max_claims_per_chunk": _int(8, 1),
+        "max_claims_per_chunk": _int(12, 1),
         "map_retries": _int(1, 0, 5),
     },
     "checks": {
@@ -222,6 +240,8 @@ def _cross_checks(cfg) -> list:
         out.append("select: rank_from больше rank_to")
     if cfg["checks"]["min_quote_words"] > cfg["checks"]["max_quote_words"]:
         out.append("checks: min_quote_words больше max_quote_words")
+    if cfg["work"]["resume_temp_c"] >= cfg["work"]["pause_temp_c"]:
+        out.append("work: resume_temp_c должна быть ниже pause_temp_c")
     # K7: промпту отведено до 0,6 контекста, ответ должен поместиться в остаток
     if cfg["llm"]["num_predict"] > 0.4 * cfg["llm"]["num_ctx"]:
         out.append("llm: num_predict больше 0,4 от num_ctx, промпту не хватит места")

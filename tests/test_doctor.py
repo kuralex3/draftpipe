@@ -53,7 +53,9 @@ def test_all_good(cfg, capsys):
 ])
 def test_missing_part_is_code_2(cfg, capsys, over, word):
     assert run_doctor(cfg, FakeProbe(**over)) == 2
-    bad = [x for x in capsys.readouterr().out.splitlines() if x.startswith("НЕТ")]
+    lines = capsys.readouterr().out.splitlines()
+    bad = [x for x in lines if x.startswith("НЕТ")]
+    assert "что делать: " in lines[lines.index(bad[0]) + 1]
     assert len(bad) == 1 and word in bad[0]
 
 
