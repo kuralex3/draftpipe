@@ -7,6 +7,7 @@ paths:                       # относительные пути считаю�
   input_csv: input/priority-list.csv
   glossary: config/glossary.txt
   known_topics: config/known_topics.json
+  technologies: config/technologies.yaml   # образец: technologies.example.yaml
 
 run:
   batch_order: by_stage      # by_stage | by_video
@@ -95,6 +96,9 @@ checks:
   min_cyr_ratio_uk: 0.85
   max_gap_s: 120
   max_uncertain_share: 0.29
+  asr_min_cyr_ratio: 0.80    # только расшифровка звука: английские термины до 20 %
+  asr_max_gap_s: 300         # только расшифровка звука: автор молча пишет код
+  asr_max_loop_share: 0.02   # зацикленные повторы вырезаются, но не больше этой доли кусков
 
 transfer:
   channel: none              # none | drive | git | zip

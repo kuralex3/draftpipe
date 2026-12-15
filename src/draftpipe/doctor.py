@@ -62,15 +62,12 @@ def run_doctor(cfg, probe=None) -> int:
     _ollama(cfg, probe, report)
 
     if cfg["fetch"]["audio_download"]:
-        ffmpeg = probe.command([cfg["fetch"]["ffmpeg_path"] or "ffmpeg", "-version"])
-        report(bool(ffmpeg), "ffmpeg " + (ffmpeg.splitlines()[0] if ffmpeg else "не найден"),
-               "установите ffmpeg (https://ffmpeg.org/download.html) или укажите fetch.ffmpeg_path")
         version = probe.package("faster-whisper")
         report(bool(version), f"faster-whisper {version or 'не установлен'}",
                "python -m pip install faster-whisper")
-        print("--   расшифровка на GPU не проверена: появится на этапе 6")
+        print("--   расшифровка на GPU: проверяет команда asr на первом ролике")
     else:
-        print("--   ffmpeg и Whisper не проверялись: скачивание звука выключено")
+        print("--   Whisper не проверялся: скачивание звука выключено")
     print("--   обрезка контекста (K7) не проверена: появится на этапе 8")
 
     print(f"\nИтог: {'всё на месте' if not failed else f'не хватает: {len(failed)}'}")

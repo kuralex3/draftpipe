@@ -78,6 +78,7 @@ SPEC = {
         "input_csv": _text("input/priority-list.csv"),
         "glossary": _text("config/glossary.txt"),
         "known_topics": _text("config/known_topics.json"),
+        "technologies": _text("config/technologies.yaml"),
     },
     "run": {
         "batch_order": _choice("by_stage", "by_stage", "by_video"),
@@ -166,6 +167,11 @@ SPEC = {
         "min_cyr_ratio_uk": _num(0.85, 0, 1),
         "max_gap_s": _num(120, 0),
         "max_uncertain_share": _num(0.29, 0, 1),
+        # Для расшифровки со звука (решение владельца 15.12): латиница там — настоящие термины,
+        # а молчание на созвоне — автор пишет код. Субтитров эти пороги не касаются.
+        "asr_min_cyr_ratio": _num(0.80, 0, 1),
+        "asr_max_gap_s": _num(300, 0),
+        "asr_max_loop_share": _num(0.02, 0, 1),  # больше вырезанных повторов — расшифровка негодна
     },
     "transfer": {
         "channel": _choice("none", "none", "drive", "git", "zip"),

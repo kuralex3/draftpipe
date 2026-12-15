@@ -13,8 +13,7 @@ def conf(tmp_path):
 
 
 @pytest.mark.parametrize("args", [
-    ["verify"],
-    ["pack", "--ids", "video000001"], ["transfer"], ["compare", "--ids", "video000001"],
+    ["transfer"], ["compare", "--ids", "video000001"],
 ])
 def test_unfinished_commands_fail_loudly(conf, args, capsys):
     assert main(["--config", conf, *args]) == 2

@@ -60,6 +60,10 @@ def write_text(root, path, text: str) -> None:
     write_bytes(root, path, text.encode("utf-8"))
 
 
+def remove_file(root, path) -> None:
+    _allowed(root, path).unlink(missing_ok=True)
+
+
 def write_json(root, path, obj) -> None:
     write_text(root, path, json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
 

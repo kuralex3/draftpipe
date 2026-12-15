@@ -4,12 +4,14 @@ import sys
 from pathlib import Path
 
 from .analyze import run_analyze
+from .asr import run_asr
 from .channel import list_path, run_channel
 from .config import ConfigError, load_config
 from .doctor import run_doctor
 from .download import run_download
 from .errors import CONFIG, OK, PipelineError
 from .laptop import show_mode
+from .pack import run_pack, run_verify
 from .runner import load_state, print_table
 from .select import run_select
 from .stages import run_command
@@ -17,7 +19,7 @@ from .stages import run_command
 # repo/src/draftpipe/cli.py -> <root>/config/config.yaml
 DEFAULT_CONFIG = Path(__file__).resolve().parents[3] / "config" / "config.yaml"
 
-PLANNED = {"verify": 11, "pack": 11, "transfer": 12, "compare": 13}
+PLANNED = {"transfer": 12, "compare": 13}
 
 
 def build_parser():
@@ -40,16 +42,18 @@ def build_parser():
     r = sub.add_parser("run", help="прогнать ролики")
     d = sub.add_parser("download", help="загрузить субтитры многих роликов, видеокарта не нужна")
     a = sub.add_parser("analyze", help="карточки локальной моделью по загруженным роликам")
-    for command in (r, d, a):
-        which = command.add_mutually_exclusive_group(required=True)
+    s = sub.add_parser("asr", help="расшифровать звук роликов без годных субтитров; без роликов — все такие из очереди")
+    s.add_argument("--allow-audio", action="store_true", help="разрешить звук этим роликам, даже если их нет в fetch.audio_ids")
+    k = sub.add_parser("pack", help="собрать страницы по технологиям в outbox/pages; без роликов — все разобранные")
+    for command in (r, d, a, k, s):
+        which = command.add_mutually_exclusive_group(required=command not in (k, s))
         which.add_argument("--ids", help="ссылки на ролики или их id через запятую")
         which.add_argument("--file", help="текстовый файл: по ссылке на ролик в строке")
         which.add_argument("--selection", nargs="?", const="", help="файл выбора; без имени — data/selection.json")
     r.add_argument("--stage")
     r.add_argument("--force", metavar="СТАДИЯ")
 
-    sub.add_parser("verify", help="проверить манифесты").add_argument("--ids")
-    sub.add_parser("pack", help="собрать outbox").add_argument("--ids", required=True)
+    sub.add_parser("verify", help="проверить, что outbox/pages цела и без секретов")
     sub.add_parser("transfer", help="отправить outbox")
     sub.add_parser("compare", help="помощник приёмки").add_argument("--ids", required=True)
     return p
@@ -76,6 +80,12 @@ def main(argv=None) -> int:
             return run_select(cfg, args.tier, args.status, args.max_videos, source)
         if args.command == "analyze":
             return run_analyze(cfg, args.ids, args.selection, args.file)
+        if args.command == "asr":
+            return run_asr(cfg, args.ids, args.selection, args.file, args.allow_audio)
+        if args.command == "pack":
+            return run_pack(cfg, args.ids, args.selection, args.file)
+        if args.command == "verify":
+            return run_verify(cfg)
         if args.command == "download":
             return run_download(cfg, args.ids, args.selection, args.file)
         if args.command == "run":

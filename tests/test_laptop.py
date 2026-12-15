@@ -93,6 +93,16 @@ def test_game_is_found_by_load_or_by_memory_even_minimised():
     assert heavy([*film, ("неизвестная программа", 0, 1377)], WORK) is None
     assert heavy([*film, ("неизвестная программа", 60, 0)], WORK) == "неизвестная программа"
     assert heavy([*film, ("FC27.exe", 0, 2754)], WORK) == "FC27"
+    assert heavy([*film, ("NVIDIA Overlay.exe", 0, 1358)], WORK) is None  # остаётся после игры
+    assert heavy([*film, ("NVIDIA Overlay.exe", 70, 1358)], WORK) == "NVIDIA Overlay"
+
+
+def test_own_process_is_not_a_game():
+    import os
+    from draftpipe.gpu_programs import combine
+    me, other = f"pid_{os.getpid()}_luid", "pid_1_luid"
+    found = combine([], [(me, 3e9), (other, 3e9)], lambda pid: "x.exe")
+    assert found == [("x.exe", 0, 2861)]
     assert mode(programs=[("FC27.exe", 0, 2754)]) == (PAUSE, "запущена игра: FC27")
 
 

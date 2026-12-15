@@ -8,6 +8,8 @@ import time
 OWN = {"ollama.exe", "ollama app.exe", "llama-server.exe"}
 UNKNOWN = "неизвестная программа"
 SYSTEM = {"dwm.exe"}  # рисует рабочий стол и всегда держит много видеопамяти
+# Помощники видеокарты держат память и после закрытия игры. Игру они не заменяют: её саму видно отдельно.
+HELPERS = {"nvidia overlay.exe", "nvidia app.exe", "nvidia share.exe"}
 LOAD, MEMORY = r"\GPU Engine(*)\Utilization Percentage", r"\GPU Process Memory(*)\Dedicated Usage"
 
 
@@ -67,7 +69,7 @@ def combine(loads, memory, name) -> list:
     for kind, values in (("load", loads), ("mb", memory)):
         for instance, value in values:
             m = re.match(r"pid_(\d+)_", instance)
-            if m and value and (kind == "mb" or instance.endswith("engtype_3D")):
+            if m and int(m[1]) != os.getpid() and value and (kind == "mb" or instance.endswith("engtype_3D")):
                 one = found.setdefault(int(m[1]), {"load": 0, "mb": 0})
                 one[kind] += value / 2 ** 20 if kind == "mb" else value
     out = [(name(pid) or UNKNOWN, round(v["load"]), round(v["mb"])) for pid, v in found.items()
@@ -93,7 +95,8 @@ def heavy(programs, work) -> str | None:
     Имя рабочего стола (dwm) Windows обычно не отдаёт, поэтому память безымянных программ не считается.
     """
     for name, load, mb in programs or []:
-        if load >= work["game_gpu_pct"] or (mb >= work["game_vram_mb"] and name != UNKNOWN):
+        if load >= work["game_gpu_pct"] or (mb >= work["game_vram_mb"] and name != UNKNOWN
+                                            and name.lower() not in HELPERS):
             return name.removesuffix(".exe")
     return None
 
