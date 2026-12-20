@@ -56,6 +56,8 @@ def run(ctx) -> None:
     language = lang.removesuffix("-orig")
     bad = problems(raw, q, language, ctx.cfg["checks"])
     if bad:
+        for name in ("transcript.json", "transcript.txt", "chunks.json"):
+            fsio.remove_file(ctx.cfg.root, ctx.dir / name)  # прежний текст устарел, анализ не должен его взять
         raise PipelineError(ASR, f"субтитры не прошли проверку: {'; '.join(bad)} (needs_owner_decision: audio)")
     ends = [s["start"] for s in raw[1:]] + [duration]
     segments = [{"i": i, "start": s["start"], "end": end, "text": s["text"], "end_raw": s["end"]}

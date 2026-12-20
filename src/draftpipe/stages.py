@@ -18,7 +18,7 @@ STAGES = [
           config_keys=("fetch.subtitle_langs",)),
     Stage("clean", subs_clean.run, inputs=_subs("vtt", more=("meta.json",)),
           outputs=_subs("clean.json", "clean.txt", "blocks90.txt", more=("subs/clean-stats.json",)),
-          config_keys=("fetch.subtitle_langs",)),
+          config_keys=("fetch.subtitle_langs",), extra=lambda ctx: {"version": 3}),  # 3: строки перед паузой не теряются, «[музыка]» убирается
     Stage("transcript", transcript.run,
           inputs=_subs("clean.json", more=("meta.json", "subs/clean-stats.json")),
           outputs=("transcript.json", "transcript.txt"),

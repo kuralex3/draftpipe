@@ -53,6 +53,9 @@ def run_video(cfg, video_id, stages, force=None) -> Result:
     except PipelineError as e:
         return _failed(ctx, "state", e.code, e.reason)
 
+    if force is None and state["stages"].get("asr", {}).get("status") == "ok" and (ctx.dir / "transcript.json").is_file():
+        return Result(video_id)  # текст получен из звука: субтитры там негодные, не перетираем
+
     forced = False
     for stage in stages:
         forced = forced or stage.name == force

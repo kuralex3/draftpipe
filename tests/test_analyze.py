@@ -36,7 +36,7 @@ class Calm:
         pass
 
 
-FINE = {"verdict": "верно", "why": ""}
+FINE = {"verdict": "верно", "why": "", "bad_fields": []}
 
 
 def approve(user, **bad):
@@ -205,7 +205,7 @@ def test_second_pass_moves_invented_fields_and_doubts_wrong_thought(conf, tmp_pa
     assert [d["why"] for d in n["doubtful"]] == ["наоборот. лектор за кэш"]
     text = (tmp_path / "data" / VID / "cards.md").read_text(encoding="utf-8")
     assert "Под вопросом" in text and "Кэш для данных не нужен." in text
-    assert "Добавила модель, у лектора рядом этого нет: гарантирует надёжность" in text
+    assert "у лектора этого нет: гарантирует надёжность" in text
 
 
 def test_lecture_is_retold_before_the_card_is_shown(conf, ollama):
@@ -229,10 +229,24 @@ def test_repeated_thought_is_dropped(conf, tmp_path, ollama):
     assert len(n["cards"]) == 1 and n["dropped"][0]["why"] == "повтор другой карточки"
 
 
-def test_checker_must_answer_for_every_card(conf, ollama, capsys):
+def test_silent_checker_means_doubt_not_a_lost_video(conf, tmp_path, ollama):
     ollama.verdict = lambda user: json.dumps({"items": []})
-    assert run(conf) == 5
-    assert "не на все" in capsys.readouterr().err
+    run(conf)
+    n = note(tmp_path, 1)
+    assert n["cards"] == [] and "не ответила" in n["doubtful"][0]["why"]
+    assert "не ответила" in (tmp_path / "data" / VID / "cards.md").read_text(encoding="utf-8")
+
+
+def test_cards_are_checked_one_by_one_when_the_checker_skips_some(conf, tmp_path, ollama):
+    ollama.content = json.dumps(notes(card(), card(text="Кэш нужен для данных, второй случай.")))
+
+    def lazy(user):  # на двух карточках сразу отвечает только про первую
+        answer = json.loads(approve(user))
+        return json.dumps({"items": answer["items"][:1]})
+    ollama.verdict = lazy
+    run(conf)
+    n = note(tmp_path, 1)
+    assert len(n["cards"]) == 2 and n["doubtful"] == []
 
 
 def test_retry_uses_another_seed(conf, ollama):
@@ -251,6 +265,50 @@ def test_one_changed_word_is_replaced_by_the_lecturers_word(change, kept):
     good, dropped = check_cards([card(wrong)], SEGS, {"min_quote_words": 6, "max_quote_words": 40})
     assert [c["quote"] for c in good] == ([true] if kept else [])
     assert len(dropped) == (not kept)
+
+
+@pytest.mark.parametrize("model,said", [("можно", "нельзя"), ("клиент", "сервер"), ("возможно", "невозможно"),
+                                        ("синхронно", "асинхронно"), ("пять", "5"), ("редис", "redis"), ("это", "не")])
+def test_word_that_changes_the_meaning_is_never_replaced(model, said):
+    from draftpipe.analyze import real_quote
+    text = "эти данные {} читать прямо из общей памяти соседнего процесса без блокировки"
+    segs = [{"i": 0, "start": 0.0, "end": 5.0, "text": text.format(said)}]
+    assert real_quote(text.format(model), segs) is None
+    assert real_quote(text.format(said).replace("данные", "данных"), segs) == segs[0]["text"]
+
+
+def test_repaired_quote_is_marked(conf, tmp_path, ollama, capsys):
+    ollama.content = json.dumps(notes(card(f"{TEXTS[0]} {TEXTS[1]}".replace("читают", "читает"))))
+    assert run(conf) == 6  # исправлены все цитаты: ролик надо смотреть
+    text = (tmp_path / "data" / VID / "cards.md").read_text(encoding="utf-8")
+    assert "читает → читают" in text and "цитата исправлена: 100%" in text
+
+
+def test_inserted_word_does_not_shift_the_list_of_changes():
+    c = {"quote_by_model": "они всегда выберут тот вариант", "quote": "э-э, всегда выберут тот вариант"}
+    assert analyze.changes(c) == "они → э э"
+
+
+@pytest.mark.parametrize("why,doubt", [("Перечитаем. Это совпадает. Значит, верно.", False), ("Значит, неверно.", True),
+                                       ("Значит, верно обратное.", True), ("", True)])
+def test_checker_who_changed_its_mind_is_heard(conf, tmp_path, ollama, why, doubt):
+    ollama.verdict = lambda user: approve(user, c1=FINE | {"verdict": "наоборот", "why": why})
+    run(conf)
+    assert len(note(tmp_path, 1)["doubtful"]) == doubt
+
+
+def test_field_the_checker_calls_wrong_is_moved_but_card_stays(conf, tmp_path, ollama):
+    ollama.content = json.dumps(notes(card(task="данные читают редко", avoid="частая запись")))
+    ollama.verdict = lambda user: approve(user, c1=FINE | {"bad_fields": ["task"]})
+    run(conf)
+    c = note(tmp_path, 1)["cards"][0]
+    assert (c["task"], c["avoid"], c["removed"]) == ("", "частая запись", {"task": "данные читают редко"})
+    assert '"fields": {"task"' in ollama.asked[2]["messages"][1]["content"]
+
+
+def test_unchecked_summary_is_not_shown(conf, tmp_path, ollama):
+    run(conf)
+    assert "Про кэш." not in (tmp_path / "data" / VID / "cards.md").read_text(encoding="utf-8")
 
 
 def test_repaired_quote_with_a_range_of_numbers():
@@ -331,6 +389,55 @@ def test_analyze_obeys_the_batch_limit(conf, capsys):
     assert "max_batch_videos" in capsys.readouterr().err
 
 
+@pytest.fixture
+def queue(conf, tmp_path):
+    """Пять роликов: у второго нет текста, у третьего уже есть карточки."""
+    import shutil
+    ids = [VID] + [f"video00000{i}" for i in range(2, 6)]
+    for v in ids[1:]:
+        shutil.copytree(tmp_path / "data" / VID, tmp_path / "data" / v)
+    (tmp_path / "data" / ids[1] / "chunks.json").unlink()
+    (tmp_path / "data" / ids[2] / "cards.md").write_text("готово", encoding="utf-8")
+    fsio.write_json(tmp_path, tmp_path / "data" / "selection.json", {"videos": [{"id": v, "duration_s": 600} for v in ids]})
+    return conf
+
+
+def test_queue_takes_next_batch_and_skips_ready_ones(queue, tmp_path, capsys):
+    with open(queue, "a", encoding="utf-8") as f:
+        f.write("\nrun: {max_batch_videos: 2}\n")
+    assert main(["--config", queue, "analyze"]) == 0
+    assert "Партия: 2 роликов" in capsys.readouterr().out
+    done = {p.parent.name for p in (tmp_path / "data").glob("*/cards.md")}
+    assert done == {VID, "video000003", "video000004"}
+    main(["--config", queue, "analyze"])
+    assert (tmp_path / "data" / "video000005" / "cards.md").is_file()
+    assert main(["--config", queue, "analyze"]) == 0 and "Партия: 0" in capsys.readouterr().out
+
+
+def test_fixed_batch_never_goes_beyond_its_list(queue, tmp_path, capsys):
+    one = tmp_path / "data" / "batch-01.json"
+    fsio.write_json(tmp_path, one, {"videos": [{"id": VID, "duration_s": 600}]})
+    again = ["--config", queue, "analyze", "--selection", str(one), "--skip-ready"]
+    assert main(again) == 0 and main(again) == 0
+    assert "Партия: 0" in capsys.readouterr().out
+    assert not (tmp_path / "data" / "video000005" / "cards.md").exists()
+    assert main(["--config", queue, "analyze", "--ids", VID, "--skip-ready"]) == 2
+
+
+def test_broken_video_does_not_stop_the_queue(queue, tmp_path, capsys):
+    (tmp_path / "data" / VID / "transcript.json").write_text('{"segments": []}', encoding="utf-8")
+    fsio.write_json(tmp_path, tmp_path / "data" / VID / "chunks.json", {"chunks": []})
+    main(["--config", queue, "analyze"])
+    assert (tmp_path / "data" / "video000005" / "cards.md").is_file()
+    assert f"посмотреть: {VID}" in capsys.readouterr().out
+
+
+def test_queue_stops_when_the_model_is_down(queue, ollama, capsys):
+    ollama.status = 500
+    assert main(["--config", queue, "analyze"]) == 5
+    assert "на трёх роликах подряд" in capsys.readouterr().out
+
+
 def test_worse_retry_does_not_replace_the_first_answer(conf):
     from draftpipe.analyze import _tries
     from draftpipe.config import load_config
@@ -349,3 +456,36 @@ def test_worse_retry_does_not_replace_the_first_answer(conf):
     assert _tries(cfg, breaks, len) == [1]
     answers = iter([([1, 2, 3], False), ([1], True)])
     assert _tries(cfg, lambda seed, t: next(answers), len) == [1, 2, 3]
+
+
+@pytest.mark.parametrize("quote, text, lost", [
+    ("проверку пароля в отдельный модуль лучше не выносить пока", "Проверку пароля выносят в модуль.", True),
+    ("отсутствие индекса полезно когда таблица маленькая", "Индекс полезен, когда таблица маленькая.", True),
+    ("проверку пароля в отдельный модуль лучше не выносить пока", "Проверку пароля не выносят в модуль.", False),
+    ("отсутствие индекса полезно когда таблица маленькая", "Без индекса лучше, когда таблица маленькая.", False),
+    ("это не только кэш данных но и очередь", "Это кэш данных и очередь.", False),
+])
+def test_lost_denial_is_noticed(quote, text, lost):
+    assert bool(analyze.lost_denial(card(quote, text=text))) is lost
+
+
+def test_warning_in_avoid_is_not_a_lost_denial():
+    assert analyze.lost_denial(card("не надо выносить, не выносить это никуда", text="Условие выносят редко.", avoid="выносить условие")) == ""
+
+
+@pytest.mark.parametrize("text, doubt", [("Синхронная функция создаёт генератор.", True), ("Асинхронная функция создаёт генератор.", False)])
+def test_sync_is_to_be_checked_by_ear(text, doubt):
+    assert bool(analyze.code_doubt(card(text=text))) is doubt
+
+
+def test_ready_notes_are_rechecked_without_the_model(conf, tmp_path, ollama):
+    run(conf)
+    path = tmp_path / "data" / VID / "notes" / "chunk-001.json"
+    old = fsio.read_json(path)
+    old.pop("code_rules")
+    old["cards"][0]["text"] = "Синхронный кэш нужен при чтении данных."
+    fsio.write_json(tmp_path, path, old)
+    asked = len(ollama.asked)
+    run(conf)
+    assert len(ollama.asked) == asked
+    assert note(tmp_path, 1)["cards"] == [] and "на слух" in note(tmp_path, 1)["doubtful"][-1]["why"]

@@ -3,7 +3,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .analyze import run_analyze
+from .analyze import run_analyze, run_queue
 from .asr import run_asr
 from .channel import list_path, run_channel
 from .config import ConfigError, load_config
@@ -41,12 +41,14 @@ def build_parser():
 
     r = sub.add_parser("run", help="прогнать ролики")
     d = sub.add_parser("download", help="загрузить субтитры многих роликов, видеокарта не нужна")
-    a = sub.add_parser("analyze", help="карточки локальной моделью по загруженным роликам")
+    a = sub.add_parser("analyze", help="карточки локальной моделью; без роликов — следующая партия очереди")
+    a.add_argument("--skip-ready", action="store_true",
+                   help="вместе с --selection: пропускать готовые и сбойные ролики, за этот список не выходить")
     s = sub.add_parser("asr", help="расшифровать звук роликов без годных субтитров; без роликов — все такие из очереди")
     s.add_argument("--allow-audio", action="store_true", help="разрешить звук этим роликам, даже если их нет в fetch.audio_ids")
     k = sub.add_parser("pack", help="собрать страницы по технологиям в outbox/pages; без роликов — все разобранные")
     for command in (r, d, a, k, s):
-        which = command.add_mutually_exclusive_group(required=command not in (k, s))
+        which = command.add_mutually_exclusive_group(required=command not in (a, k, s))
         which.add_argument("--ids", help="ссылки на ролики или их id через запятую")
         which.add_argument("--file", help="текстовый файл: по ссылке на ролик в строке")
         which.add_argument("--selection", nargs="?", const="", help="файл выбора; без имени — data/selection.json")
@@ -79,6 +81,12 @@ def main(argv=None) -> int:
                 raise ConfigError(f"этого списка ещё нет. Сначала: draftpipe list {args.link}")
             return run_select(cfg, args.tier, args.status, args.max_videos, source)
         if args.command == "analyze":
+            if args.ids is None and args.selection is None and args.file is None:
+                return run_queue(cfg)
+            if args.skip_ready:
+                if args.selection is None:
+                    raise ConfigError("--skip-ready работает вместе с --selection")
+                return run_queue(cfg, args.selection)
             return run_analyze(cfg, args.ids, args.selection, args.file)
         if args.command == "asr":
             return run_asr(cfg, args.ids, args.selection, args.file, args.allow_audio)

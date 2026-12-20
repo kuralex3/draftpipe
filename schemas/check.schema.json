@@ -8,11 +8,12 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["n", "verdict", "why"],
+        "required": ["n", "verdict", "why", "bad_fields"],
         "properties": {
           "n": {"type": "integer", "minimum": 1},
           "verdict": {"enum": ["верно", "наоборот", "перепутано", "нет в лекции"]},
-          "why": {"type": "string"}
+          "why": {"type": "string"},
+          "bad_fields": {"type": "array", "maxItems": 5, "items": {"enum": ["task", "avoid", "why", "when", "when_not"]}}
         }
       }
     }

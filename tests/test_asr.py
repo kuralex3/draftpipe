@@ -129,6 +129,17 @@ def test_english_terms_and_silence_allowed_only_for_sound():
     assert c["min_cyr_ratio_ru"] == 0.8 and c["max_gap_s"] == 300 and d["checks"]["min_cyr_ratio_ru"] == 0.9
 
 
+def test_download_does_not_replace_text_made_from_sound(box):
+    from draftpipe.config import load_config
+    from draftpipe.runner import run_video
+    from draftpipe.stages import STAGES
+    box.use(Model([seg(n) for n in range(10)]))
+    box.run("--ids", VID)
+    before = (box.folder / "transcript.json").read_bytes()
+    assert run_video(load_config(box.root / "config" / "config.yaml"), VID, STAGES).code == 0
+    assert (box.folder / "transcript.json").read_bytes() == before
+
+
 def test_looping_hallucination_fails(box):
     box.use(Model([seg(n, text="продолжение следует") for n in range(10)]))
     assert box.run("--ids", VID) == 4

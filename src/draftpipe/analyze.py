@@ -1,4 +1,5 @@
 """Этап анализа: модель выписывает карточки, код ищет цитаты, модель вторым проходом ищет придуманное."""
+import difflib
 import json
 import re
 import time
@@ -15,14 +16,27 @@ from .turn import wait_turn
 
 REPO = Path(__file__).resolve().parents[2]
 STATUS = "не проверено"
-RULES = 4  # увеличить, когда меняются проверки в коде: заметки пересчитаются
+RULES = 5  # увеличить, когда меняются проверки в коде: заметки пересчитаются
+CODE_RULES = 1  # то же для проверок готовых карточек: модель заново не запускается
 CHECK_TOKENS = 2048  # ответ проверяющего короткий
 CHECK_CARDS = 4  # больше карточек за раз — проверяющий становится невнимательным
-NEAR_WORDS = 45  # сколько слов лекции вокруг цитаты он видит
+NEAR_WORDS = 70  # сколько слов лекции вокруг цитаты он видит
 REASON_WORDS = 90  # причину лектор называет и дальше от цитаты
 SECOND = ("prompts/retell.md", "schemas/retell.schema.json", "prompts/check.md", "schemas/check.schema.json")
 RETRY_TEMPERATURE = 0.4  # при 0 ответ не зависит от seed и повтор бесполезен
+EXTRA_FIELDS = ("task", "avoid", "why", "when", "when_not")
+MAX_REPAIRED = 0.3  # доля карточек с исправленной цитатой, после которой ролик надо смотреть человеку
+# Слова, от замены которых меняется смысл: такую цитату не исправляем, карточка отбрасывается.
+MEANING = re.compile(r"не|нет|ни|без|кроме|нельзя|можно|надо|нужно|вс[её]|всегда|никогда|только|любо\w*|кажд\w*|"
+                     r"клиент\w*|сервер\w*|\w*синхрон\w*|\w*[a-z0-9]\w*")
+DENIAL = {"не", "ни", "без", "нет", "нету", "нельзя"}
+DENIED = DENIAL | {"вместо", "меньше"}
+DENIED_START = ("отсутств", "лишн", "невоз", "запре", "избе", "пуст")
+# Слова, которые рядом с «не» ничего не говорят о предмете: «не просто», «не может».
+WEAK = ("тольк", "прост", "очень", "нужно", "может", "могут", "можем", "можно", "будет", "важно", "всегд", "обяза", "особо", "совсе")
 CLAIM_FIELDS = ("text", "task", "avoid", "why", "when", "when_not")
+# Проверяющий иногда сначала ставит приговор, а в объяснении передумывает: «Значит, верно».
+CHANGED_MIND = re.compile(r"(?:значит|итак|следовательно|итого)\W+(?:карточка\W+)?верно\W*$", re.I)
 BOAST = re.compile(r"подтверждено фактами|\bпроверено\b|\bдоказано\b", re.I)
 
 
@@ -40,8 +54,17 @@ def find_quote(quote, segments):
     return None
 
 
+def same_meaning(a, b) -> bool:
+    """Можно ли считать замену слова опечаткой. «возможно» и «невозможно» — нельзя."""
+    long, short = sorted((a, b), key=len, reverse=True)
+    return not (MEANING.fullmatch(a) or MEANING.fullmatch(b) or long in ("не" + short, "а" + short, "без" + short))
+
+
 def real_quote(quote, segments):
-    """Если модель изменила в цитате одно слово из десяти, но не больше двух, возвращает слова лектора. Иначе None."""
+    """Если модель изменила в цитате одно слово из десяти, но не больше двух, возвращает слова лектора. Иначе None.
+
+    Замены, от которых меняется смысл, не прощаются.
+    """
     raw = [w for s in segments for w in s["text"].split()]
     said = [(i, n) for i, w in enumerate(raw) for n in normalize(w).split()]  # «60-70» — это два слова
     want, best, place = normalize(quote).split(), 0, None
@@ -52,7 +75,49 @@ def real_quote(quote, segments):
             best, place = same, i
     if place is None or len(want) - best > allowed:
         return None
+    if not all(a == b[1] or same_meaning(a, b[1]) for a, b in zip(want, said[place:])):
+        return None
     return " ".join(raw[said[place][0]:said[place + len(want) - 1][0] + 1])
+
+
+def lost_denial(card) -> str:
+    """Что лектор отрицает, а карточка утверждает: в цитате «не выносить», в карточке «выносит». Иначе пустая строка."""
+    said, text = normalize(card["quote"]).split(), normalize(" ".join(card[k] for k in ("text", "avoid", "when_not"))).split()
+
+    def denied(at) -> bool:
+        return any(w in DENIED or w.startswith(DENIED_START) for w in text[max(0, at - 4):at + 1])
+
+    for i, word in enumerate(said):
+        absent = word.startswith("отсутстви")
+        if not absent and (word not in DENIAL or card["avoid"]):  # avoid сам передаёт «против»
+            continue
+        for what in said[i + 1:i + (2 if word == "не" else 3)]:
+            if len(what) < 5 or what.startswith(WEAK):
+                continue
+            places = [n for n, w in enumerate(text) if w[:5] == what[:5]]
+            if places and not any(denied(n) for n in places):
+                return f"{word} {what}"
+    return ""
+
+
+def code_doubt(card) -> str:
+    """Почему карточку нельзя показывать без проверки человеком. Пустая строка — сомнений нет."""
+    if what := lost_denial(card):
+        return f"лектор говорит «{what}», а в карточке отрицания нет"
+    if re.search(r"(?<!а)(?<![а-яё])синхронн", f"{card['tech']} {card['text']}".lower()):
+        return "в субтитрах «асинхронный» часто записан как «синхронный», проверьте на слух"
+    return ""
+
+
+def recheck(note, translated=False) -> bool:
+    """Проверки кода для готовой заметки. True — заметка изменилась."""
+    if note.get("code_rules") == CODE_RULES:
+        return False
+    doubts = {} if translated else {n: why for n, c in enumerate(note["cards"]) if (why := code_doubt(c))}
+    note["doubtful"] += [{"why": why, "card": note["cards"][n]} for n, why in doubts.items()]
+    note["cards"] = [c for n, c in enumerate(note["cards"]) if n not in doubts]
+    note["code_rules"] = CODE_RULES
+    return True
 
 
 def stems(text) -> set:
@@ -143,6 +208,10 @@ def _fragment(card, segments, size=NEAR_WORDS) -> str:
     return f"{' '.join(before)} [[{main}]] {' '.join(after)}"
 
 
+class Skipped(PipelineError):
+    """Проверяющий пропустил карточку."""
+
+
 def _items(cfg, name, rows, calls, busy) -> dict:
     """Ответ проверяющего по номерам карточек. Ответил не на все — ошибка."""
     system = (REPO / "prompts" / f"{name}.md").read_text(encoding="utf-8")
@@ -153,7 +222,7 @@ def _items(cfg, name, rows, calls, busy) -> dict:
         answer, stats = llm.ask(cfg, system, user, schema, seed, temperature, CHECK_TOKENS, busy)
         calls.append({"pass": name} | stats)
         if sorted(v["n"] for v in answer["items"]) != [r["n"] for r in rows]:
-            raise PipelineError(LLM, "проверяющий ответил не на все карточки")
+            raise Skipped(LLM, "проверяющий ответил не на все карточки")
         return {v["n"]: v for v in answer["items"]}, True
 
     return _tries(cfg, work)
@@ -166,20 +235,40 @@ def second_pass(cfg, cards, segments, calls, busy=None, translated=False) -> tup
     Придуманное поле переносится в removed, вся неверная карточка — под вопрос.
     """
     good, doubtful = [], []
-    for at in range(0, len(cards), CHECK_CARDS):
-        part = dict(enumerate(cards[at:at + CHECK_CARDS], 1))
-        near = {n: _fragment(c, segments) for n, c in part.items()}
-        says = _items(cfg, "retell", [{"n": n, "fragment": near[n]} for n in part], calls, busy)
-        verdicts = _items(cfg, "check", [{"n": n, "fragment": near[n], "says": says[n]["says"], "card": c["text"]} for n, c in part.items()], calls, busy)
-        for n, c in part.items():
-            v = verdicts[n]
-            wide = _fragment(c, segments, REASON_WORDS)
-            removed = {k: c[k] for k in ("why", "when", "when_not") if c[k] and not translated and invented(c[k], wide)}
-            c = c | {k: "" for k in removed} | {"removed": removed, "lecturer_says": says[n]["says"]}
-            if v["verdict"] == "верно":
-                good.append(c)
-            else:
-                doubtful.append({"why": f"{v['verdict']}. {v['why']}", "card": c})
+    if len(cards) > CHECK_CARDS:
+        for at in range(0, len(cards), CHECK_CARDS):
+            a, b = second_pass(cfg, cards[at:at + CHECK_CARDS], segments, calls, busy, translated)
+            good, doubtful = good + a, doubtful + b
+        return good, doubtful
+    try:
+        return _check(cfg, cards, segments, calls, busy, translated) if cards else ([], [])
+    except Skipped:
+        if len(cards) == 1:
+            c = cards[0] | {"removed": {}, "lecturer_says": ""}
+            return [], [{"why": "проверяющая модель не ответила", "card": c}]
+    for c in cards:  # вместе не получилось — по одной
+        a, b = second_pass(cfg, [c], segments, calls, busy, translated)
+        good, doubtful = good + a, doubtful + b
+    return good, doubtful
+
+
+def _check(cfg, cards, segments, calls, busy, translated) -> tuple[list, list]:
+    good, doubtful = [], []
+    part = dict(enumerate(cards, 1))
+    near = {n: _fragment(c, segments) for n, c in part.items()}
+    says = _items(cfg, "retell", [{"n": n, "fragment": near[n]} for n in part], calls, busy)
+    verdicts = _items(cfg, "check", [{"n": n, "fragment": near[n], "says": says[n]["says"], "card": c["text"],
+                                   "fields": {k: c[k] for k in EXTRA_FIELDS if c[k]}} for n, c in part.items()], calls, busy)
+    for n, c in part.items():
+        v = verdicts[n]
+        wide = _fragment(c, segments, REASON_WORDS)
+        removed = {k: c[k] for k in EXTRA_FIELDS if c[k] and (
+            k in v["bad_fields"] or k in ("why", "when", "when_not") and not translated and invented(c[k], wide))}
+        c = c | {k: "" for k in removed} | {"removed": removed, "lecturer_says": says[n]["says"]}
+        if v["verdict"] == "верно" or CHANGED_MIND.search(v["why"]):
+            good.append(c)
+        else:
+            doubtful.append({"why": f"{v['verdict']}. {v['why']}", "card": c})
     return good, doubtful
 
 
@@ -196,6 +285,8 @@ def analyze_chunk(cfg, folder, chunk, all_segments, translated=False) -> tuple[d
         try:
             old = fsio.read_json(path)
             if old["inputs_hash"] == digest:
+                if recheck(old, translated):
+                    fsio.write_json(cfg.root, path, old)
                 return old, False
         except (ValueError, KeyError, TypeError):
             pass  # недописанная или чужая заметка: делаем заново
@@ -225,8 +316,45 @@ def analyze_chunk(cfg, folder, chunk, all_segments, translated=False) -> tuple[d
     result = {"schema_version": 1, "inputs_hash": digest, "chunk": chunk, "model": c["model"], "waited_s": waited, "calls": calls,
               "needs_review": len(dropped) > limit * len(claims),
               **answer, "cards": cards, "doubtful": doubtful, "dropped": dropped}
+    recheck(result, translated)
     fsio.write_json(cfg.root, path, result)
     return result, True
+
+
+def run_queue(cfg, selection=None) -> int:
+    """Следующая партия очереди: ролики с текстом, но без карточек. Размер партии — run.max_batch_*.
+
+    Сбой одного ролика партию не роняет. Три сбоя модели подряд — значит, дело не в роликах.
+    """
+    data, batch, left, seconds = cfg.root / "data", [], 0, 0
+    most, hours = cfg["run"]["max_batch_videos"], cfg["run"]["max_batch_hours"]
+    for video, s in read_videos(cfg, selection=selection):
+        if not (data / video / "chunks.json").is_file() or (data / video / "cards.md").is_file():
+            continue
+        full = len(batch) >= most or (batch and hours is not None and seconds + s > hours * 3600)
+        if full or left:
+            left += 1
+        else:
+            batch.append(video)
+            seconds += s
+    print(f"Партия: {len(batch)} роликов, {seconds / 3600:.1f} ч лекций. После неё останется {left}", flush=True)
+    failed, broken = [], 0
+    for n, video in enumerate(batch, 1):
+        print(f"[{n}/{len(batch)}] {video}", flush=True)
+        try:
+            code = run_analyze(cfg, video)
+        except PipelineError as e:
+            print(f"ОШИБКА {video}, код {e.code}: {e.reason}", flush=True)
+            code = e.code
+        broken = broken + 1 if code == LLM else 0
+        if code != OK:
+            failed.append((video, code))
+        if broken >= 3:
+            print("Остановлено: модель не отвечает на трёх роликах подряд", flush=True)
+            break
+    print(f"\nБез замечаний: {n - len(failed) if batch else 0}, посмотреть: "
+          f"{', '.join(f'{v} (код {c})' for v, c in failed) or 'нечего'}")
+    return next((c for _, c in failed if c != CHECKS), OK)
 
 
 def run_analyze(cfg, ids=None, selection=None, links=None) -> int:
@@ -262,25 +390,43 @@ def run_analyze(cfg, ids=None, selection=None, links=None) -> int:
             elif any(n["needs_review"] for n in notes):
                 print(f"{video}: отброшено слишком много карточек, проверьте cards.md")
                 code = CHECKS
+            elif repaired(notes) > MAX_REPAIRED:
+                print(f"{video}: модель неточно цитирует, исправлено {repaired(notes):.0%} цитат, проверьте cards.md")
+                code = CHECKS
     return code
 
 
-FIELDS = (("task", "Задача"), ("avoid", "Лектор не советует"), ("why", "Чем лучше"), ("when", "Когда подходит"),
+FIELDS = (("task", "Задача"), ("avoid", "Лектор не советует"), ("why", "Почему"), ("when", "Когда подходит"),
           ("when_not", "Когда не подходит"))
+
+
+def repaired(notes) -> float:
+    cards = [c for n in notes for c in n["cards"]]
+    return sum("quote_by_model" in c for c in cards) / max(1, len(cards))
+
+
+def changes(card) -> str:
+    """Что заменено в цитате: «было → стало»."""
+    was, now = normalize(card["quote_by_model"]).split(), normalize(card["quote"]).split()
+    steps = difflib.SequenceMatcher(None, was, now, autojunk=False).get_opcodes()
+    return ", ".join(f"{' '.join(was[a:b]) or '(пусто)'} → {' '.join(now[c:d]) or '(пусто)'}"
+                     for kind, a, b, c, d in steps if kind != "equal")
 
 
 def render(video, title, notes) -> str:
     out = [f"# {title}", "", "> ЧЕРНОВИК, НЕ ПРОВЕРЕНО. Сделано локальной моделью по субтитрам, экран не смотрелся.", "",
            ", ".join(f"{name}: {sum(len(n[key]) for n in notes)}" for name, key in
-                     (("Карточек", "cards"), ("под вопросом", "doubtful"), ("отброшено", "dropped"))), ""]
+                     (("Карточек", "cards"), ("под вопросом", "doubtful"), ("отброшено", "dropped"))) +
+           f", цитата исправлена: {repaired(notes):.0%}", ""]
     for n in notes:
-        out += [f"## {stamp(n['chunk']['start'])}–{stamp(n['chunk']['end'])}", "", n["summary"], ""]
+        out += [f"## {stamp(n['chunk']['start'])}–{stamp(n['chunk']['end'])}", ""]  # summary никто не сверяет, поэтому его тут нет
         for c in n["cards"]:
             out += [f"### {c['tech']} · {c['kind']}", "", c["text"], ""]
             out += [f"- {name}: {c[key]}" for key, name in FIELDS if c[key]]
             if c["removed"]:
-                out += ["- Добавила модель, у лектора рядом этого нет: " + "; ".join(c["removed"].values())]
+                out += ["- Добавила модель или перепутала, у лектора этого нет: " + "; ".join(c["removed"].values())]
             out += [f"- Цитата: «{c['quote']}»",
+                    *([f"- В цитате модель ошиблась, исправлено по субтитрам: {changes(c)}"] if "quote_by_model" in c else []),
                     f"- Где: [{stamp(c['t_start'])}](https://www.youtube.com/watch?v={video}&t={int(c['t_start'])}s)", ""]
         terms = ", ".join(f"{t['as_heard']} → {t['guess']}" for t in n["suspect_terms"])
         out += [f"Возможно, неверно распознано: {terms}", ""] if terms else []

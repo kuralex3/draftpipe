@@ -178,9 +178,47 @@ def test_sign_in_request_is_code_3(cfg, yt):
     assert r.code == 3 and "войти" in r.reason
 
 
-def test_repeated_line_is_dropped_but_counted():
-    segments, dropped = clean(parse_cues(rolling(["привет всем", "первая мысль", "привет всем"])))
-    assert [s["text"] for s in segments] == ["привет всем", "первая мысль"] and dropped == 1
+def test_every_spoken_line_is_kept_once():
+    segments, held = clean(parse_cues(rolling(["привет всем", "первая мысль", "привет всем"])))
+    assert [s["text"] for s in segments] == ["привет всем", "первая мысль", "привет всем"] and held == 2
+    assert [s["start"] for s in segments] == [0, 4, 8]
+
+
+def test_line_before_a_pause_is_not_lost():
+    """Перед паузой YouTube закрепляет пустую строку вместо сказанной: раньше терялось «не лезут»."""
+    vtt = """WEBVTT
+
+00:00:01.000 --> 00:00:03.000 align:start position:0%
+ 
+другие<00:00:01.500><c> процессы</c>
+
+00:00:03.000 --> 00:00:03.010 align:start position:0%
+другие процессы
+ 
+
+00:00:03.010 --> 00:00:07.000 align:start position:0%
+другие процессы
+туда<00:00:04.000><c> не</c><00:00:04.500><c> лезут</c>
+
+00:00:07.000 --> 00:00:07.010 align:start position:0%
+ 
+ 
+
+00:00:07.010 --> 00:00:09.000 align:start position:0%
+ 
+допустим<00:00:08.000><c> если</c>
+
+00:00:09.000 --> 00:00:12.000 align:start position:0%
+допустим если
+ 
+"""
+    segments, _ = clean(parse_cues(vtt))
+    assert [s["text"] for s in segments] == ["другие процессы", "туда не лезут", "допустим если"]
+
+
+def test_sound_marks_are_not_speech():
+    segments, _ = clean(parse_cues(rolling(["[музыка]", "— [смех]", "слово [музыка] дальше"])))
+    assert [s["text"] for s in segments] == ["слово [музыка] дальше"]
 
 
 def test_html_entities():
