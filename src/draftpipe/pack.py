@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import fsio
 from .errors import INTEGRITY, NO_DATA, OK, PipelineError
-from .library import OTHER, analyzed, build, place, read_cards, read_dictionary, slug
+from .library import OTHER, analyzed, build, by_title, place, read_cards, read_dictionary, slug
 from .stages import read_videos
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "templates" / "page.md"
@@ -97,8 +97,11 @@ def run_pack(cfg, ids=None, selection=None, links=None) -> int:
     fsio.write_json(cfg.root, folder / MANIFEST, {
         "schema_version": 1, "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "videos": sources, "files": rows})
     read_pack(folder)
-    lost = sum(place(c, topics)[0] is None for c in cards)
+    titles = {s["id"]: by_title(s["title"], topics) for s in sources}
+    lost = sum(place(c, topics)[0] is None and not titles[c["video"]] for c in cards)
     print(f"Готово: outbox/pages, роликов {len(sources)}, карточек {len(cards)}, страниц {len(files) - 2}")
+    if any(s["checked"] for s in sources):
+        print(f"Сверены целиком роликов: {sum(s['checked'] for s in sources)}, красных карточек отложено: {sum(s['red'] for s in sources)}")
     if lost:
         print(f"Без технологии осталось карточек: {lost}, они на странице {slug(OTHER)}.md. Дополните словарь технологий")
     return OK

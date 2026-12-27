@@ -6,6 +6,7 @@ paths:                       # относительные пути считаю�
   root: null                 # null: папка на уровень выше config/
   input_csv: input/priority-list.csv
   glossary: config/glossary.txt
+  known_names: config/known-names.txt  # настоящие названия, по одному в строке: карточка с незнакомым уйдёт под вопрос; файла нет — без проверки
   known_topics: config/known_topics.json
   technologies: config/technologies.yaml   # образец: technologies.example.yaml
 
@@ -60,11 +61,15 @@ asr:
   vad_filter: true
   condition_on_previous_text: false
   use_glossary_prompt: false
+  batch_size: 1              # больше 1 — пакетный режим, в 2–4 раза быстрее
   language: registry         # registry | auto | код языка
   min_free_vram_mb: 3000
 
 llm:
-  runtime: ollama
+  runtime: ollama            # ollama | llama-server
+  parallel: 1                # кусков одновременно (только llama-server)
+  server_exe: null           # путь к llama-server.exe; null — сервер запускает человек
+  server_model: null         # путь к файлу модели .gguf для него
   base_url: http://127.0.0.1:11434
   model: qwen3.5:9b-q4_K_M
   num_ctx: 10240             # меньше 8192 нельзя (K7)
@@ -82,6 +87,8 @@ chunk:
   overlap_s: 30
   max_claims_per_chunk: 12
   map_retries: 1
+  map_version: 1             # 2: сначала список мыслей, место цитаты по началу и концу
+  self_check: full           # quick: модель отвечает только «верно» или «неверно», быстрее, но подробной сверки нет
 
 checks:
   timecode_tolerance_s: 5

@@ -99,6 +99,7 @@ def conf(tmp_path, ollama, monkeypatch):
         {"id": 1, "seg_from": 0, "seg_to": 4, "read_from": 0, "read_to": 5, "start": 0, "end": 300, "words": 30},
         {"id": 2, "seg_from": 5, "seg_to": 9, "read_from": 4, "read_to": 9, "start": 300, "end": 600, "words": 30}]})
     monkeypatch.setattr(analyze, "wait_turn", lambda cfg, hot=False: None)
+    monkeypatch.setattr(analyze, "cool", lambda cfg, busy=None: None)
     monkeypatch.setattr(analyze, "Watch", lambda work: Calm())
     return str(p)
 
@@ -127,6 +128,7 @@ def test_request_is_strict_and_bounded(conf, ollama):
     run(conf)
     body = ollama.asked[0]
     assert body["options"]["num_ctx"] == 10240 and body["options"]["temperature"] == 0
+    assert body["options"]["num_gpu"] == 999  # max_cpu_offload_pct: 0 — вся модель на видеокарте
     assert body["think"] is False and body["stream"] is False and body["truncate"] is False
     assert body["format"]["properties"]["claims"]["maxItems"] == 12
     assert [a["options"]["num_predict"] for a in ollama.asked[:2]] == [4096, 2048]
@@ -249,6 +251,31 @@ def test_cards_are_checked_one_by_one_when_the_checker_skips_some(conf, tmp_path
     assert len(n["cards"]) == 2 and n["doubtful"] == []
 
 
+def test_checker_who_talks_too_long_is_asked_one_by_one(conf, tmp_path, ollama, monkeypatch):
+    ollama.content = json.dumps(notes(card(), card(text="Кэш нужен для данных, второй случай.")))
+    ask = analyze.llm.ask
+
+    def endless(cfg, system, user, *args, **kw):
+        if user.startswith("<cards>") and len(user.splitlines()) > 3:
+            raise analyze.llm.TooLong(5, "модель не дописала ответ")
+        return ask(cfg, system, user, *args, **kw)
+    monkeypatch.setattr(analyze.llm, "ask", endless)
+    run(conf)
+    n = note(tmp_path, 1)
+    assert len(n["cards"]) == 2 and n["doubtful"] == []
+
+
+def test_quick_self_check_asks_once_and_doubts_wrong_card(conf, tmp_path, ollama):
+    with open(conf, "a", encoding="utf-8") as f:
+        f.write("\nchunk: {self_check: quick}\n")
+    ollama.content = json.dumps(notes(card(), card(text="Кэш нужен для данных, второй случай.")))
+    ollama.verdict = lambda user: json.dumps({"items": [{"n": 1, "ok": True}, {"n": 2, "ok": False}]})
+    run(conf)
+    n = note(tmp_path, 1)
+    assert [c["pass"] for c in n["calls"]] == [1, "quick"]
+    assert len(n["cards"]) == 1 and "неверной" in n["doubtful"][0]["why"]
+
+
 def test_retry_uses_another_seed(conf, ollama):
     ollama.reply = {"done_reason": "length"}
     assert run(conf) == 5
@@ -366,6 +393,21 @@ def test_pause_frees_video_memory(conf, ollama, monkeypatch, capsys):
     assert capsys.readouterr().out.count("запущена игра") == 1
 
 
+def test_hot_card_waits_between_requests(conf, monkeypatch, capsys):
+    from draftpipe import llm, turn
+    from draftpipe.config import load_config
+    cfg, naps = load_config(conf), []
+    temps = iter([82, 75, 71, 70, 79])
+    monkeypatch.setattr(turn, "gpu", lambda samples: (next(temps), 0))
+    monkeypatch.setattr(turn.time, "sleep", naps.append)
+    turn.cool(cfg)
+    assert len(naps) == 3 and next(temps) == 79  # начали остывать на 80, продолжили на 70
+    assert capsys.readouterr().out.count("Остываю") == 1
+    monkeypatch.setattr(turn, "gpu", lambda samples: (85, 0))
+    with pytest.raises(llm.Interrupted):
+        turn.cool(cfg, lambda: "игра")
+
+
 def test_game_interrupts_the_answer_at_once(conf, tmp_path, ollama, monkeypatch, capsys):
     class Game(Calm):
         def __call__(self):
@@ -463,6 +505,7 @@ def test_worse_retry_does_not_replace_the_first_answer(conf):
     ("отсутствие индекса полезно когда таблица маленькая", "Индекс полезен, когда таблица маленькая.", True),
     ("проверку пароля в отдельный модуль лучше не выносить пока", "Проверку пароля не выносят в модуль.", False),
     ("отсутствие индекса полезно когда таблица маленькая", "Без индекса лучше, когда таблица маленькая.", False),
+    ("если не дождались значит нету больше свободных мест", "Приходит ошибка: свободных мест больше нет.", False),
     ("это не только кэш данных но и очередь", "Это кэш данных и очередь.", False),
 ])
 def test_lost_denial_is_noticed(quote, text, lost):
@@ -489,3 +532,184 @@ def test_ready_notes_are_rechecked_without_the_model(conf, tmp_path, ollama):
     run(conf)
     assert len(ollama.asked) == asked
     assert note(tmp_path, 1)["cards"] == [] and "на слух" in note(tmp_path, 1)["doubtful"][-1]["why"]
+
+
+@pytest.mark.parametrize("quote, doubt", [
+    ("А этот протокол помогает развязать модули?", True), ("Он нарушает сокрытие, да?", False),
+    ("Нужен ли кэш? Нужен, если читают чаще.", False), ("Кэш нужен при чтении. Правильно?", False),
+    ("Кэш нужен при чтении. А запись?", False)])
+def test_bare_question_is_doubtful(quote, doubt):
+    from draftpipe import analyze
+    assert bool(analyze.code_doubt(card(quote))) is doubt
+
+
+def test_code_doubts_are_reviewed_again_when_rules_change(conf, tmp_path, ollama):
+    run(conf)
+    path = tmp_path / "data" / VID / "notes" / "chunk-001.json"
+    old = fsio.read_json(path)
+    old["doubtful"] = [{"why": "старое правило", "card": c, "by_code": True} for c in old["cards"]] + [
+        {"why": "перепутано", "card": c} for c in old["cards"]]
+    old["cards"], old["code_rules"] = [], 0
+    fsio.write_json(tmp_path, path, old)
+    run(conf)
+    n = note(tmp_path, 1)
+    assert len(n["cards"]) == 1 and [d["why"] for d in n["doubtful"]] == ["перепутано"]
+
+
+V2_SEGS = [{"i": 40, "start": 0.0, "end": 3.0, "text": "Значит, смотрите: кэш нужен там, где данные"},
+           {"i": 41, "start": 3.0, "end": 6.0, "text": "читают намного чаще, чем меняют. А если вы"},
+           {"i": 42, "start": 6.0, "end": 9.0, "text": "пишете постоянно, то рэдис вам только мешает."}]
+
+
+def test_place_by_start_and_end_gives_lecturers_words():
+    from draftpipe.analyze import locate
+    assert locate({"seg": 40, "start": "кэш нужен там, где", "end": "чаще, чем меняют."}, V2_SEGS, 40) == \
+        "кэш нужен там, где данные читают намного чаще, чем меняют."
+    assert locate({"seg": 41, "start": "а если вы пишете", "end": "вам только мешает"}, V2_SEGS, 40) == \
+        "А если вы пишете постоянно, то рэдис вам только мешает."
+    assert locate({"seg": 41, "start": "кэш нужен", "end": "только помогает"}, V2_SEGS, 40) == ""  # конца нет
+    assert locate({"seg": 40, "start": "мешает", "end": "кэш нужен"}, V2_SEGS, 40) == ""  # конец раньше начала
+
+
+def test_unfound_place_is_lost_and_seg_comes_from_idea():
+    from draftpipe.analyze import from_places
+    base = {"tech": "кэш", "kind": "приём", "text": "Кэш нужен, где данные читают чаще.", "avoid": "", "why": "", "when_not": ""}
+    ideas = [{"seg": 40, "idea": "кэш для чтения"}]
+    found, lost = from_places([{"idea": 0, "start": "кэш нужен там, где", "end": "чаще, чем меняют."} | base,
+                               {"idea": 0, "start": "кэш всегда нужен", "end": "чем пишут"} | base | {"text": "Индекс ускоряет поиск."},
+                               {"idea": 7, "start": "кэш нужен там, где", "end": "чаще, чем меняют."} | base], ideas, V2_SEGS,
+                              {"max_quote_words": 40})
+    assert [c["quote"] for c in found] == ["кэш нужен там, где данные читают намного чаще, чем меняют."]
+    assert found[0]["task"] == found[0]["when"] == "" and "start" not in found[0]
+    assert [d["card"]["quote"] for d in lost] == ["кэш всегда нужен … чем пишут"]
+
+
+def test_long_place_keeps_the_part_about_the_card():
+    from draftpipe.analyze import locate
+    text = "начало такое вот " + "вода " * 30 + "кэш хранит готовые ответы сервера " + "вода " * 30 + "конец такой вот"
+    segs = [{"i": 0, "start": 0.0, "end": 30.0, "text": text}]
+    got = locate({"seg": 0, "start": "начало такое вот", "end": "конец такой вот", "text": "Кэш хранит ответы сервера."}, segs, 12)
+    assert "кэш хранит готовые ответы сервера" in got and len(got.split()) == 12 and got in text
+
+
+def test_abandoned_end_and_full_list_are_noticed():
+    from draftpipe.analyze import reached_end
+    segs = [{"i": n, "start": n * 10.0, "end": n * 10.0 + 10, "text": "слово"} for n in range(36)]
+    assert reached_end([{"seg": 2, "idea": "а"}, {"seg": 30, "idea": "б"}], segs, 25)
+    assert not reached_end([{"seg": 2, "idea": "а"}, {"seg": 15, "idea": "б"}], segs, 25)
+    assert not reached_end([{"seg": n, "idea": "а"} for n in range(11, 36)], segs, 25)
+
+
+def test_link_inside_long_segment_points_to_the_word():
+    from draftpipe.analyze import find_quote
+    words = " ".join(f"слово{n}" for n in range(10))
+    long, short = [{"i": 0, "start": 100.0, "end": 130.0, "text": words}], [{"i": 0, "start": 100.0, "end": 105.0, "text": words}]
+    assert find_quote("слово5 слово6", long) == (115.0, 130.0)
+    assert find_quote("слово5 слово6", short) == (100.0, 105.0)
+
+
+def test_second_version_writes_missing_cards(conf, tmp_path, ollama):
+    """Вторая мысль осталась без карточки: про неё уходит отдельный запрос, и карточка появляется."""
+    with open(conf, "a", encoding="utf-8") as f:
+        f.write("\nchunk: {map_version: 2}\n")
+    said = [" ".join(s["text"].split()) for s in SEGS]
+
+    def claim(n, seg):
+        w = said[seg].split()
+        return {"idea": n, "start": " ".join(w[:3]), "end": " ".join(w[-3:]), "tech": "кэш", "kind": "приём",
+                "text": said[seg] + f" {n}", "avoid": "", "why": "", "when_not": ""}
+    chunk1 = fsio.read_json(tmp_path / "data" / VID / "chunks.json")
+    chunk1["chunks"] = chunk1["chunks"][:1]
+    fsio.write_json(tmp_path, tmp_path / "data" / VID / "chunks.json", chunk1)
+    ideas = [{"seg": 0, "idea": "первая"}, {"seg": 5, "idea": "вторая"}]
+    ollama.content = json.dumps({"ideas": ideas, "claims": [claim(0, 0), claim(1, 5)], "suspect_terms": []})
+    run(conf)
+    full = note(tmp_path, 1)
+    assert full["reached_end"] and not full["missed_ideas"] and "rest" not in [c["pass"] for c in full["calls"]]
+    ollama.asked.clear()
+    ollama.content = json.dumps({"ideas": ideas, "claims": [claim(0, 0)], "suspect_terms": []})
+    (tmp_path / "data" / VID / "notes" / "chunk-001.json").unlink()
+    run(conf)
+    asked = [a["messages"][1]["content"] for a in ollama.asked]
+    assert any("номера не меняй:\n1. [5] вторая" in a for a in asked)
+
+
+def test_stopped_server_is_a_pause_not_an_error(monkeypatch):
+    from draftpipe import llama, llm
+    from draftpipe.errors import PipelineError
+    from draftpipe.config import defaults
+    cfg = defaults()
+    cfg["llm"]["base_url"] = "http://127.0.0.1:9"
+    with pytest.raises(PipelineError):
+        llm._post(cfg, "/x", {}, 5)
+    llama.stopped.set()
+    try:
+        with pytest.raises(llm.Interrupted):
+            llm._post(cfg, "/x", {}, 5)
+    finally:
+        llama.stopped.clear()
+
+
+def test_parallel_chunks_keep_order():
+    import time as t
+    from draftpipe.analyze import _each
+    def work(c):
+        t.sleep(0.05 * (3 - c))
+        return c * 10
+    assert [r for _, r, _ in _each({"llm": {"parallel": 2}}, [1, 2, 3], work)] == [10, 20, 30]
+
+
+FAR = "Кэш хранит готовые ответы сервера, поэтому страница открывается быстро. " + "вода " * 40 + "Очередь спасает от всплеска запросов ночью."
+FAR_SEGS = [{"i": 0, "start": 0.0, "end": 30.0, "text": FAR}]
+
+
+@pytest.mark.parametrize("start, end, text, begins", [
+    ("Кэш хранит готовые", "страница грузится мгновенно", "Кэш хранит ответы сервера.", "Кэш хранит готовые"),  # конец выдуман
+    ("очередь помогает серверу", "всплеска запросов ночью", "Очередь спасает от всплеска запросов.", "вода"),  # начало выдумано
+    ("Кэш хранит готовые", "страница грузится мгновенно", "Индекс ускоряет поиск в таблице.", ""),  # место про другое
+    ("Кэш", "страница грузится мгновенно", "Кэш хранит ответы сервера.", ""),  # одно слово — не место
+])
+def test_half_found_place_is_taken_only_if_it_is_about_the_card(start, end, text, begins):
+    got = analyze.locate({"seg": 0, "start": start, "end": end, "text": text}, FAR_SEGS, 40)
+    assert got.startswith(begins) and bool(got) is bool(begins) and got in FAR and len(got.split()) <= 30
+
+
+def test_too_short_place_is_widened_with_lecturers_words():
+    text = "Кэш хранит ответы сервера."
+    got = analyze.widen("поэтому страница открывается быстро.", text, FAR_SEGS, 40)
+    assert got in FAR and "Кэш хранит готовые ответы сервера" in got
+    assert analyze.widen("поэтому страница открывается быстро.", "Индекс ускоряет поиск.", FAR_SEGS, 40) == "поэтому страница открывается быстро."
+
+
+@pytest.mark.parametrize("tech, text, doubt", [
+    ("Screen", "Лучше использовать ColorDess.", True), ("Screen", "Лучше использовать screen.colorDepth.", False),
+    ("сам", "Сам — хорошая штука.", True), ("ACID", "ACID — четыре свойства транзакций.", False),
+    ("EventBus", "Команды идут через EventBus.", False), ("DOM", "Метод getElementByTagName ищет элементы.", True)])
+def test_unknown_name_is_doubtful(tech, text, doubt):
+    known = frozenset({"screen", "colordepth", "color", "acid", "event", "bus", "dom", "get", "element", "by", "tag", "name",
+                       "getelementsbytagname"})
+    assert bool(analyze.code_doubt(card(text=text) | {"tech": tech}, known)) is doubt
+
+
+def test_names_are_not_checked_without_the_list(conf):
+    from draftpipe.config import load_config
+    known = analyze.known_names(load_config(conf))
+    assert known == frozenset()
+    assert not analyze.code_doubt(card(text="Лучше использовать ColorDess."), known)
+
+
+def test_place_is_found_by_the_words_of_the_card():
+    claim = {"seg": 0, "start": "хранилище ответов помогает", "end": "страницам грузиться мгновенно"}
+    got = analyze.locate(claim | {"text": "Кэш хранит готовые ответы сервера."}, FAR_SEGS, 40)
+    assert got in FAR and "Кэш хранит готовые ответы сервера" in got
+    assert analyze.locate(claim | {"text": "Индекс ускоряет поиск сервера."}, FAR_SEGS, 40) == ""
+
+
+@pytest.mark.parametrize("a, b, at, left", [
+    ("Поля удобнее передавать массивом.", "Поля удобнее передавать массивом, а не строкой.", 20, 2),  # «не» есть только в одной
+    ("Поля запроса удобнее передавать массивом.", "Поля удобнее передавать массивом.", 20, 1),
+    ("Поля запроса удобнее передавать массивом.", "Поля удобнее передавать массивом.", 300, 2),  # другое место лекции
+    ("Автомат переходит из состояния init в work.", "Автомат переходит из состояния work в exit.", 5, 2)])
+def test_repeated_thought_is_kept_once(a, b, at, left):
+    kept, repeats = analyze.without_repeats([card(text=a) | {"t_start": 0}, card(text=b) | {"t_start": at}])
+    assert len(kept) == left and len(kept) + len(repeats) == 2 and kept[0]["text"] == a

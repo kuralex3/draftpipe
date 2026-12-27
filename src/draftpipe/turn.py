@@ -2,7 +2,7 @@
 import time
 
 from . import llm
-from .laptop import PAUSE, QUIET, decide, look
+from .laptop import PAUSE, QUIET, decide, gpu, look
 
 
 def wait_turn(cfg, hot=False) -> float:
@@ -25,3 +25,21 @@ def wait_turn(cfg, hot=False) -> float:
             shown = kind
         time.sleep(30)
         waited += 0 if hot else 30
+
+
+def cool(cfg, busy=None) -> None:
+    """Перед каждым запросом к модели: кусок — это несколько минут запросов подряд, карта успевает перегреться.
+
+    Пауза с pause_temp_c и до resume_temp_c. Не узнали температуру — не держим: это решает wait_turn перед куском.
+    """
+    limit = cfg["work"]["pause_temp_c"]
+    while True:
+        temp, _ = gpu(1)
+        if temp is None or temp < limit:
+            return
+        if limit == cfg["work"]["pause_temp_c"]:
+            print(f"Остываю: {temp} °C", flush=True)
+            limit = cfg["work"]["resume_temp_c"] + 1
+        if busy and (name := busy()):
+            raise llm.Interrupted(name)
+        time.sleep(5)

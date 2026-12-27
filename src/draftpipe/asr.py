@@ -92,9 +92,20 @@ def uncertain(s) -> bool:
 def transcribe(cfg, audio, language, busy) -> tuple[list, str]:
     """Сегменты и язык. busy() отвечает, кому нужна видеокарта; ответил — расшифровка обрывается."""
     a = cfg["asr"]
-    segments, info = model(cfg).transcribe(
-        str(audio), language=language, beam_size=a["beam_size"], vad_filter=a["vad_filter"],
-        condition_on_previous_text=a["condition_on_previous_text"], temperature=0)
+    extra = {}
+    if a["use_glossary_prompt"]:  # термины словаря подсказываются модели: «мегаморфный», а не «монолитный»
+        words = [w.strip() for w in cfg.path("glossary").read_text(encoding="utf-8").splitlines() if w.strip()]
+        extra["hotwords"] = ", ".join(words)
+    if a["batch_size"] > 1:
+        # Пакетный режим: несколько кусков звука сразу, в 2–4 раза быстрее. Он сам режет звук по паузам.
+        from faster_whisper import BatchedInferencePipeline
+        segments, info = BatchedInferencePipeline(model(cfg)).transcribe(
+            str(audio), language=language, beam_size=a["beam_size"], batch_size=a["batch_size"],
+            condition_on_previous_text=False, temperature=0, **extra)
+    else:
+        segments, info = model(cfg).transcribe(
+            str(audio), language=language, beam_size=a["beam_size"], vad_filter=a["vad_filter"],
+            condition_on_previous_text=a["condition_on_previous_text"], temperature=0, **extra)
     out, checked = [], time.monotonic()
     for s in segments:  # расшифровка идёт по мере чтения: между кусками можно остановиться
         text = " ".join(s.text.split())

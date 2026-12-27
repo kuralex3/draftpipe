@@ -38,8 +38,10 @@ def decide(s: State, work, hot=False) -> tuple[str, str]:
     game = gpu_programs.heavy(s.programs, work)
     if s.fullscreen_game or game:
         return PAUSE, f"запущена игра{': ' + game if game else ''}"
-    if s.gpu_busy >= work["busy_gpu_pct"]:
-        return PAUSE, f"видеокарта занята другой программой: {s.gpu_busy}%"
+    # Своя модель в счёт не идёт: при разборе в два потока второй поток видит работу первого.
+    busy = s.gpu_busy if s.programs is None else sum(load for _, load, _ in s.programs)
+    if busy >= work["busy_gpu_pct"]:
+        return PAUSE, f"видеокарта занята другой программой: {busy:.0f}%"
     if work["quiet_when_present"] and (s.idle_s is None or s.idle_s < work["idle_minutes"] * 60):
         return QUIET, "вы за компьютером"
     return FULL, "видеокарта свободна"

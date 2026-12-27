@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Заметки модели по одному куску, вторая версия: мысли списком, место по началу и концу",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ideas",
+    "claims",
+    "suspect_terms"
+  ],
+  "properties": {
+    "ideas": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 25,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "seg",
+          "idea"
+        ],
+        "properties": {
+          "seg": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "idea": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        }
+      }
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "idea",
+          "start",
+          "end",
+          "tech",
+          "kind",
+          "text",
+          "avoid",
+          "why",
+          "when_not"
+        ],
+        "properties": {
+          "idea": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "start": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "end": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "tech": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "enum": [
+              "что это",
+              "как работает",
+              "пример",
+              "приём",
+              "ошибка",
+              "сравнение",
+              "мнение"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "avoid": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          },
+          "when_not": {
+            "type": "string"
+          }
+        }
+      },
+      "maxItems": 30
+    },
+    "suspect_terms": {
+      "type": "array",
+      "maxItems": 15,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "as_heard",
+          "guess"
+        ],
+        "properties": {
+          "as_heard": {
+            "type": "string",
+            "minLength": 1
+          },
+          "guess": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

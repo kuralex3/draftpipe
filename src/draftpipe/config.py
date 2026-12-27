@@ -77,6 +77,7 @@ SPEC = {
         "root": _text(None, null=True),      # null: папка на уровень выше config/
         "input_csv": _text("input/priority-list.csv"),
         "glossary": _text("config/glossary.txt"),
+        "known_names": _text("config/known-names.txt"),
         "known_topics": _text("config/known_topics.json"),
         "technologies": _text("config/technologies.yaml"),
     },
@@ -131,11 +132,15 @@ SPEC = {
         "vad_filter": _flag(True),
         "condition_on_previous_text": _flag(False),
         "use_glossary_prompt": _flag(False),
+        "batch_size": _int(1, 1, 32),  # больше 1 — пакетный режим faster-whisper
         "language": _text("registry"),
         "min_free_vram_mb": _int(3000, 0),
     },
     "llm": {
-        "runtime": _choice("ollama", "ollama"),
+        "runtime": _choice("ollama", "ollama", "llama-server"),
+        "parallel": _int(1, 1, 4),  # сколько кусков модель разбирает одновременно (только llama-server)
+        "server_exe": _text(None, null=True),    # llama-server.exe; null — сервер запускает человек
+        "server_model": _text(None, null=True),  # файл модели .gguf для него
         "base_url": _local_url("http://127.0.0.1:11434"),
         "model": _text("qwen3.5:9b-q4_K_M"),
         "num_ctx": _int(10240, 8192),
@@ -153,6 +158,8 @@ SPEC = {
         "overlap_s": _num(30, 0, 120),
         "max_claims_per_chunk": _int(12, 1),
         "map_retries": _int(1, 0, 5),
+        "map_version": _int(1, 1, 2),  # 2: сначала список мыслей, место цитаты по началу и концу
+        "self_check": _choice("full", "full", "quick"),  # quick: только «верно» или «неверно», без пересказа
     },
     "checks": {
         "timecode_tolerance_s": _num(5, 0),

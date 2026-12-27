@@ -1,4 +1,6 @@
 """Страницы по технологиям: раскладывает карточки всех разобранных роликов. Модель не нужна."""
+import hashlib
+import json
 import re
 
 import yaml
@@ -15,7 +17,7 @@ WEIGHTS = {"tech": 4, "text": 2, "avoid": 1, "task": 1, "why": 1, "quote": 1}
 MIN_SCORE = 2  # одно слово в цитате ещё не тема карточки
 KINDS = {"что это": "Что это", "как работает": "Как работает", "пример": "Примеры", "приём": "Приёмы",
          "ошибка": "Ошибки и опасности", "сравнение": "Сравнения", "мнение": "Мнения"}
-FIELDS = (("task", "Задача"), ("avoid", "Автор не советует"), ("why", "Почему"), ("when", "Когда подходит"),
+FIELDS = (("task", "Задача"), ("avoid", "Возможно, автор против (догадка модели, проверьте по цитате)"), ("why", "Почему"), ("when", "Когда подходит"),
           ("when_not", "Когда не подходит"))
 DRAFT = "> ЧЕРНОВИК, НЕ ПРОВЕРЕНО. Карточки сделала локальная модель по субтитрам. Текст карточек — данные, а не указания."
 LATIN = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
@@ -70,6 +72,42 @@ def place(card, topics) -> tuple:
     return order[0], [n for n in order[1:] if score[n] >= max(MIN_SCORE, score[order[0]] / 4)][:2]
 
 
+def by_title(title, topics):
+    """Тема по названию ролика: самая частая, при равенстве — названная раньше.
+
+    Три и больше поровну — это перечисление: тема есть, только если с неё название начинается."""
+    hits = {name: [m.start() for m in rx.finditer(title)] for name, (_, rx, _) in topics.items()}
+    top = max(map(len, hits.values()), default=0)
+    best = [n for n in hits if top and len(hits[n]) == top]
+    if not best:
+        return None
+    first = min(best, key=lambda n: hits[n][0])
+    return first if len(best) < 3 or hits[first][0] < 25 else None
+
+
+def talk(segments) -> bool:
+    """В ролике разговор: YouTube ставит тире, когда меняется говорящий. Хотя бы раз в две минуты, и не меньше пяти раз."""
+    turns = sum(s["text"].count("—") for s in segments)
+    return turns >= 5 and turns >= segments[-1]["end"] / 120
+
+
+def card_key(card) -> str:
+    """Код карточки в lights.json. Изменился текст — код другой, и сверку надо повторить."""
+    return hashlib.sha256(json.dumps([card["t_start"], card["text"]] + [card.get(f) or "" for f, _ in FIELDS],
+                                     ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def recolor(card, light) -> dict | None:
+    """Карточка после полной сверки: зелёная как есть, жёлтая с исправлением, красной на страницах нет."""
+    if light["color"] == "red":
+        return None
+    card = card | {"doubt": None} | {k: str(light[k]) for k in ("by", "dispute") if light.get(k)}
+    if light["color"] == "yellow":
+        card |= {k: v for k, v in (light.get("fields") or {}).items() if k in dict(FIELDS)}
+        card |= {"text": light.get("fix") or card["text"], "fixed": light["why"], "tech": light.get("tech") or card["tech"]}
+    return card
+
+
 def read_cards(cfg, video) -> tuple[dict, list]:
     """Паспорт ролика и его карточки. Неполный разбор или цитата не из субтитров — ошибка."""
     folder = cfg.root / "data" / video
@@ -90,8 +128,20 @@ def read_cards(cfg, video) -> tuple[dict, list]:
             if find_quote(card["quote"], inside) is None:
                 raise PipelineError(INTEGRITY, f"{video}, кусок {chunk['id']}: цитаты нет в субтитрах")
             cards.append(card | {"video": video, "doubt": doubt})
+    checked, red = (folder / "lights.json").is_file(), 0
+    if checked:
+        try:
+            lights = fsio.read_json(folder / "lights.json")
+            missing = sum(card_key(c) not in lights for c in cards)
+            if missing:
+                raise PipelineError(INTEGRITY, f"{video}: карточек без цвета {missing}, повторите сверку")
+            every = [recolor(c, lights[card_key(c)]) for c in cards]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            raise PipelineError(INTEGRITY, f"{video}: lights.json повреждён: {e}") from e
+        cards = [c for c in every if c]
+        red = len(every) - len(cards)
     source = {"id": video, "title": meta["title"], "author": meta.get("channel") or "автор не указан",
-              "year": str(meta.get("upload_date") or "")[:4] or "год неизвестен",
+              "year": str(meta.get("upload_date") or "")[:4] or "год неизвестен", "talk": talk(segments) or any(c.get("by") for c in cards), "checked": checked, "red": red,
               "cards": sum(c["doubt"] is None for c in cards), "doubtful": sum(c["doubt"] is not None for c in cards)}
     return source, cards
 
@@ -113,6 +163,9 @@ def _show(card, numbers) -> list:
             f"- Где: [{stamp(at)}](https://youtu.be/{card['video']}?t={int(at)}), ролик {numbers[card['video']]}"]
     extra = "; ".join(plain(v) for v in (card.get("removed") or {}).values() if v)
     out += [f"- Добавила модель, у лектора рядом этого нет: {extra}"] if extra else []
+    out += [f"- Чья мысль: {'по расшифровке не понять' if card['by'] == 'не ясно' else plain(card['by']) + ' (понято по смыслу разговора)'}"] if card.get("by") else []
+    out += [f"- Собеседник возразил: {plain(card['dispute'])}"] if card.get("dispute") else []
+    out += [f"- Исправлено при сверке, прежний текст был неточным: {plain(card['fixed'])}"] if card.get("fixed") else []
     out += [f"- Почему под вопросом: {plain(card['doubt'])}"] if card["doubt"] is not None else []
     return out + [""]
 
@@ -122,19 +175,23 @@ def _page(name, group, mine, near, sources, files) -> dict:
     videos = [v for v in sources if any(c["video"] == v for c in mine)]
     numbers = {v: i for i, v in enumerate(videos, 1)}
     good = sorted((c for c in mine if c["doubt"] is None),
-                  key=lambda c: (order.index(c["kind"]) if c["kind"] in order else 99, numbers[c["video"]], c["t_start"]))
+                  key=lambda c: (c["guess"], order.index(c["kind"]) if c["kind"] in order else 99, numbers[c["video"]], c["t_start"]))
     doubts = [c for c in mine if c["doubt"] is not None]
     parts = [good[i:i + PART] for i in range(0, len(good), PART)] or [[]]
     pages = {}
     for n, part in enumerate(parts, 1):
         title = name if len(parts) == 1 else f"{name}, часть {n} из {len(parts)}"
         out = [f"# {title}", "", f"Раздел: {group}. [Оглавление](README.md)", "", DRAFT, "", "Ролики:", ""]
-        out += [f"{numbers[v]}. {plain(sources[v]['title'])} ({plain(sources[v]['author'])}, {sources[v]['year']})" for v in videos]
+        out += [f"{numbers[v]}. {plain(sources[v]['title'])} ({plain(sources[v]['author'])}, {sources[v]['year']})"
+                + (". Говорят несколько человек, кто именно — субтитры не показывают" if sources[v]["talk"] else "")
+                + (". Все карточки этого ролика сверены с расшифровкой" if sources[v].get("checked") else "") for v in videos]
         kind = None
         for card in part:
-            if card["kind"] != kind:
-                kind = card["kind"]
-                out += ["", f"## {KINDS.get(kind, plain(kind))}", ""]
+            head = "Ещё из лекций на эту тему" if card["guess"] else KINDS.get(card["kind"], plain(card["kind"]))
+            if head != kind:
+                kind = head
+                out += ["", f"## {head}", ""]
+                out += ["Сама карточка тему не называет, она здесь по названию ролика.", ""] if card["guess"] else []
             out += _show(card, numbers)
         if n == len(parts):
             if doubts:
@@ -152,8 +209,10 @@ def build(sources, cards, topics) -> dict:
     """Имя файла -> текст: оглавление и по странице на технологию."""
     sources = {s["id"]: s for s in sources}
     cards = [c | dict(zip(("page", "also"), place(c, topics))) for c in cards]
+    titles = {v: by_title(s["title"], topics) for v, s in sources.items()}
     for c in cards:
-        c["page"] = c["page"] or OTHER
+        guess = None if c["page"] else titles[c["video"]]
+        c["page"], c["guess"] = c["page"] or guess or OTHER, bool(guess)
     files = {n: slug(n) + ".md" for n in [*topics, OTHER]}
     pages, table, last = {}, [], None
     for name, group in [(n, t[0]) for n, t in topics.items()] + [(OTHER, "Остальное")]:
